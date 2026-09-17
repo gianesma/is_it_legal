@@ -26,18 +26,18 @@ inconcludente, con rischio non determinato.
 ## Incluso nella base attuale
 
 Monorepo funzionante, homepage neutra, worker di solo avvio, contratti validati,
-valutatore puro, repository astratto, limiti di sicurezza, controlli URL/DNS/redirect
-senza rete, test, documentazione e CI. Il catalogo normativo è intenzionalmente vuoto.
+valutatore puro, repository astratto, trasporto HTTP reale con pinning DNS/socket,
+collector di sole evidenze di trasporto, test offline, documentazione e CI. Il catalogo normativo è intenzionalmente vuoto.
 
 ## Escluso
 
-Crawling o scansioni reali, deduzione automatica della giurisdizione, catalogo di
+Crawling, scansioni avviabili dalla UI/CLI, deduzione automatica della giurisdizione, catalogo di
 leggi pronto all'uso, code e scheduler reali, schema/driver PostgreSQL,
 autenticazione, pagamenti, email, AI/API esterne, dashboard, deploy e branding.
 
 ## Criteri per la prossima fase
 
-Prima di attivare scansioni: trasporto protetto e test d'integrazione SSRF,
-isolamento di rete, quote e cancellazione, policy di conservazione/redazione,
+Prima di attivare un servizio di scansione: verifica infrastrutturale del trasporto
+protetto, isolamento egress, quote globali, policy di conservazione/redazione,
 applicabilità e prime regole revisionate. Fonti e date devono essere controllate
 prima di pubblicare regole; i test sintetici non costituiscono fonti normative.

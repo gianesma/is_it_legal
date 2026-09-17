@@ -5,7 +5,9 @@ pubblici. Mostrerà evidenze osservate, regole applicate, confidenza, rischi pot
 suggerimenti e verifiche umane. Non fornisce consulenza o certificazione legale.
 
 La pagina iniziale funziona; l'URL non è inviato. Il worker esegue solo un controllo
-di avvio e termina. Nessun crawler, database attivo, account o servizio esterno.
+di avvio e termina. È disponibile un trasporto HTTP reale come libreria Node, con
+collector di sole evidenze di trasporto. Nessun crawler, database attivo, account
+o collegamento pubblico alla scansione.
 
 ## Setup locale
 
@@ -60,7 +62,7 @@ apps/
   worker/              Node.js TypeScript, senza scansione reale
 packages/
   shared/              Contratti Zod, URL, env e costanti
-  scanner-core/        Orchestrazione e preflight di sicurezza
+  scanner-core/        Orchestrazione, trasporto HTTP protetto e collector
   rules/               Valutatore e catalogo normativo vuoto
   database/            Repository astratto per PostgreSQL
   ui/                  Button e Field
@@ -95,3 +97,55 @@ Configurazioni basate sulla documentazione ufficiale di
 [Next.js ESLint](https://nextjs.org/docs/app/api-reference/config/eslint) e
 [Tailwind PostCSS](https://tailwindcss.com/docs/installation/using-postcss).
 Non è stato riutilizzato codice, branding o layout di altri prodotti.
+
+## Trasporto HTTP e collector
+
+L'ingresso pubblico è `@site-compliance/scanner-core/transport`, disponibile
+soltanto con la condizione Node del package export; la risoluzione browser è negata.
+La web-app non lo importa ed ESLint ne vieta l'importazione da apps/web.
+Non è riesportato dall'ingresso principale di scanner-core.
+
+API di libreria, da utilizzare nella futura orchestrazione controllata del worker:
+
+```ts
+import {
+  createSecureHttpTransport,
+  createTransportEvidenceCollector,
+  SecureHttpUrl,
+} from "@site-compliance/scanner-core/transport";
+
+// Una sessione per scanJob, condivisa da tutte le sue richieste future.
+const transport = createSecureHttpTransport();
+// Quando il worker avrà autorizzato e schedulato il job:
+const request = {
+  url: SecureHttpUrl.parse(job.request.url),
+  method: "GET" as const,
+  signal,
+};
+// await transport.request(request);
+
+// In alternativa, per la sola raccolta di trasporto, con sessione nuova per collect:
+const collector = createTransportEvidenceCollector();
+// await collector.collect(job, signal);
+```
+
+L'esempio è pseudocodice di integrazione, non un comando CLI operativo. `job` e
+`signal` saranno forniti dall'orchestratore. Non eseguire entrambe le alternative
+sullo stesso job senza una gestione condivisa del budget.
+
+Il trasporto rifiuta DNS privato/misto, connessioni a peer inattesi, redirect
+pericolosi, encoding diversi da identity e risposte oltre i budget. TCP usa
+direttamente l'IP verificato; HTTP/TLS conservano Host e identità originali.
+Nessun corpo, socket, stream o header grezzo viene restituito.
+
+Il collector conserva URL ridotti all'origine, catena di redirect, passaggio
+HTTP→HTTPS osservato, stato, presenza HSTS, versione TLS, date essenziali del
+certificato e byte letti. `data.partial` indica se la richiesta è stata interrotta;
+`coverage` resta `partial` perché il sito non è stato analizzato integralmente.
+Non è una valutazione normativa.
+
+`pnpm test` include test offline con DNS/TCP/TLS simulati e parser HTTP Node
+su socket in memoria. Nessun test usa Internet o autorizza reti private.
+Vedere [sicurezza](docs/security.md) per limiti applicati e isolamento ancora
+necessario. Le versioni dei contratti di dominio esistenti non sono cambiate e
+non sono state aggiunte dipendenze di produzione.

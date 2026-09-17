@@ -11,10 +11,10 @@ export const DEFAULT_SCAN_LIMITS = Object.freeze({
   maxConcurrentRequestsPerScan: 1,
 });
 
-/** Must return ALL A and AAAA answers, bounded by a timeout in the future adapter. */
+/** Must return ALL A and AAAA answers. The native transport additionally bounds resolution time. */
 export type DnsResolver = (hostname: string) => Promise<readonly string[]>;
 
-/** Preflight only: transport must pin the connection to one of these validated IPs. */
+/** Standalone preflight only: for real IO use the Node-only transport, which also pins the socket. */
 export async function validateDestination(input: string, resolve: DnsResolver) {
   const normalizedUrl = parsePublicHttpUrl(input);
   const hostname = new URL(normalizedUrl).hostname.replace(/^\[|\]$/g, "");

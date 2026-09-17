@@ -7,6 +7,13 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./transport": {
+      "browser": null,
+      "node": {
+        "types": "./dist/transport/index.d.ts",
+        "import": "./dist/transport/index.js"
+      }
     }
   },
   "files": [

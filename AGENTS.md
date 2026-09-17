@@ -7,15 +7,16 @@ osservati, prove, valutazioni delle regole e suggerimenti. L'assenza di evidenze
 dimostra conformità. Non presentare risultati come consulenza, certificazione o
 verdetto legale. Nome provvisorio centralizzato in `packages/shared/src/index.ts`.
 
-Questa base non effettua scansioni reali. Non aggiungere autenticazione, pagamenti,
-servizi AI, email, integrazioni esterne o credenziali senza un compito che li richieda.
+Il trasporto HTTP reale è disponibile come libreria Node; homepage e avvio worker
+non avviano scansioni. Non aggiungere autenticazione, pagamenti, servizi AI, email,
+integrazioni esterne o credenziali senza un compito che li richieda.
 
 ## Struttura
 
 - `apps/web`: Next.js App Router, pagina provvisoria e future API.
 - `apps/worker`: processo Node separato; attualmente valida la configurazione ed esce.
 - `packages/shared`: schemi Zod, tipi derivati, URL ed environment.
-- `packages/scanner-core`: orchestrazione pura e controlli preliminari DNS/redirect.
+- `packages/scanner-core`: orchestrazione, trasporto HTTP Node protetto e collector di trasporto.
 - `packages/rules`: metadati versionati e valutazione; catalogo normativo vuoto.
 - `packages/database`: interfaccia repository destinata a PostgreSQL, senza adapter.
 - `packages/ui`: componenti React essenziali.
@@ -48,7 +49,11 @@ HTTP(S) pubblici, senza credenziali. Bloccare localhost, loopback, reti private,
 link-local, metadata endpoint e indirizzi speciali. Validare tutte le risposte A/AAAA
 e ogni redirect. Il controllo URL o DNS da solo non impedisce SSRF: servono IP
 vincolato alla connessione, controllo del peer e isolamento egress, anche per ogni
-sottorisorsa del browser. Nessun `fetch` diretto fuori dal futuro adapter protetto.
+sottorisorsa del futuro browser. Le richieste reali passano esclusivamente da
+`@site-compliance/scanner-core/transport`: export Node-only, mai dal client o da
+`apps/web`. Nessun `fetch` diretto. Non esportare porte di test o opzioni che
+aggirino la policy. Una sessione di trasporto per scansione; non ricrearla per
+azzerare i budget. Solo GET/HEAD, niente header arbitrari o credenziali.
 Imporre limiti a tempo, byte decompressi, pagine, richieste e redirect; concorrenza
 e rate limiting anche globali/per origine. Non autenticarsi, compilare o inviare
 moduli. Nessun traffico verso i siti dai test unitari.
@@ -58,3 +63,19 @@ moduli. Nessun traffico verso i siti dai test unitari.
 Riferimento fornito dall'utente: `@C:\Users\gioes\.codex\RTK.md`.
 In questo ambiente i comandi shell devono usare `rtk` (anche tramite percorso
 assoluto se non è nel PATH). È una convenzione locale, non una dipendenza del progetto.
+
+## Trasporto ed evidenze
+
+Il trasporto usa DNS A/AAAA esplicito, socket con IP vincolato e verifica del peer
+prima di HTTP/TLS; Host, SNI e identità del certificato restano quelli originali.
+Ogni redirect usa un nuovo socket e una nuova risoluzione. Non introdurre pool,
+proxy automatici, decompressione o retry su IP alternativi senza riesame di sicurezza.
+I budget DEFAULT_SCAN_LIMITS sono applicati per sessione. Quote globali e per origine,
+concorrenza tra worker e isolamento egress restano responsabilità infrastrutturali.
+Il codice non sostituisce firewall o isolamento di rete.
+
+Il collector non salva HTML, cookie, header grezzi o dettagli completi dei certificati.
+Conserva URL ridotti all'origine, presenza HSTS, stato, TLS, date e byte letti.
+Non loggare input, errori nativi, socket o request object. Usare errori pubblici
+a codice stabile: nessuna causa originale o stack. Anche i log infrastrutturali
+devono rispettare la minimizzazione. Non avviare scansioni da argomenti CLI.

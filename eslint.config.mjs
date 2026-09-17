@@ -17,6 +17,23 @@ export default defineConfig(
     files: ["apps/web/**/*.{ts,tsx}"],
     extends: [nextVitals, nextTypescript],
     settings: { next: { rootDir: "apps/web/" } },
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@site-compliance/scanner-core/transport",
+                "@site-compliance/scanner-core/transport/*",
+              ],
+              message:
+                "Transport is reserved for scanner-core and the worker; never import it into the web app.",
+            },
+          ],
+        },
+      ],
+    },
   },
   {
     files: ["**/*.{ts,tsx}"],

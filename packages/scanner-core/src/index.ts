@@ -26,7 +26,7 @@ export function createScanJob(input: unknown, id: string, createdAt: string): Sc
 }
 
 export interface EvidenceCollector {
-  /** Future adapter must enforce security.md before any outbound connection. */
+  /** Network implementations must use the Node-only secure transport and enforce security.md. */
   collect(
     job: ScanJob,
     signal: AbortSignal,
