@@ -1,0 +1,25 @@
+import { defineConfig, globalIgnores } from "eslint/config";
+import tseslint from "typescript-eslint";
+import nextVitals from "eslint-config-next/core-web-vitals";
+import nextTypescript from "eslint-config-next/typescript";
+
+export default defineConfig(
+  globalIgnores([
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/.next/**",
+    "**/.turbo/**",
+    "**/coverage/**",
+    "**/next-env.d.ts",
+  ]),
+  tseslint.configs.recommended,
+  {
+    files: ["apps/web/**/*.{ts,tsx}"],
+    extends: [nextVitals, nextTypescript],
+    settings: { next: { rootDir: "apps/web/" } },
+  },
+  {
+    files: ["**/*.{ts,tsx}"],
+    rules: { "@typescript-eslint/consistent-type-imports": "error" },
+  },
+);

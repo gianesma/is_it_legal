@@ -1,0 +1,33 @@
+{
+  "name": "site-compliance-scanner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.5",
+  "engines": {
+    "node": "^20.19.0 || ^22.12.0 || >=24.0.0",
+    "pnpm": ">=10.34.5 <11"
+  },
+  "scripts": {
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "dev": "turbo run dev --filter=@site-compliance/web",
+    "build": "turbo run build",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "worker:check": "turbo run build --filter=@site-compliance/worker && pnpm --filter @site-compliance/worker start"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.15",
+    "eslint": "9.39.4",
+    "eslint-config-next": "16.3.5",
+    "prettier": "3.9.8",
+    "turbo": "2.10.13",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.70.0",
+    "vite": "7.3.6",
+    "vitest": "4.1.11"
+  }
+}

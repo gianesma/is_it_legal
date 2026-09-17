@@ -1,0 +1,51 @@
+import {
+  AUDIT_DISCLAIMER,
+  scanJobSchema,
+  scanReportSchema,
+  scanRequestSchema,
+} from "@site-compliance/shared";
+import type {
+  ComplianceRule,
+  Finding,
+  ObservedEvidence,
+  RuleEvaluation,
+  ScanJob,
+  ScanReport,
+} from "@site-compliance/shared";
+export { evaluateRule } from "@site-compliance/rules";
+export * from "./security.js";
+
+/** Dependency-injected identifiers and timestamps keep orchestration deterministic. */
+export function createScanJob(input: unknown, id: string, createdAt: string): ScanJob {
+  return scanJobSchema.parse({
+    id,
+    request: scanRequestSchema.parse(input),
+    status: "queued",
+    createdAt,
+  });
+}
+
+export interface EvidenceCollector {
+  /** Future adapter must enforce security.md before any outbound connection. */
+  collect(
+    job: ScanJob,
+    signal: AbortSignal,
+  ): Promise<{
+    evidence: ObservedEvidence[];
+    coverage: "complete" | "partial";
+    limitations: string[];
+  }>;
+}
+
+/** Assemble supplied evidence; this does not fetch, collect, or certify anything. */
+export function assembleScanReport(input: {
+  job: ScanJob;
+  generatedAt: string;
+  evidence: ObservedEvidence[];
+  rules: ComplianceRule[];
+  evaluations: RuleEvaluation[];
+  findings: Finding[];
+  limitations: string[];
+}): ScanReport {
+  return scanReportSchema.parse({ ...input, schemaVersion: "1.0.0", disclaimer: AUDIT_DISCLAIMER });
+}

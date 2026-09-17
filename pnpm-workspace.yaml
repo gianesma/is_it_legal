@@ -1,0 +1,14 @@
+packages:
+  - apps/*
+  - packages/*
+
+strictPeerDependencies: true
+
+# Only these build scripts are needed by the installed tooling.
+onlyBuiltDependencies:
+  - "@tailwindcss/oxide"
+  - esbuild
+  - sharp
+
+overrides:
+  vite: 7.3.6

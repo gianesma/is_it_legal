@@ -1,0 +1,97 @@
+# site-compliance-scanner
+
+Base TypeScript per una piattaforma di audit tecnico informativo di siti web
+pubblici. Mostrerà evidenze osservate, regole applicate, confidenza, rischi potenziali,
+suggerimenti e verifiche umane. Non fornisce consulenza o certificazione legale.
+
+La pagina iniziale funziona; l'URL non è inviato. Il worker esegue solo un controllo
+di avvio e termina. Nessun crawler, database attivo, account o servizio esterno.
+
+## Setup locale
+
+Usare preferibilmente Node.js 22 LTS (22.12 o successivo nella linea 22).
+La base è verificata anche con Node 20.19.0 presente nell'ambiente iniziale;
+`engines` dichiara i requisiti tecnici, non il ciclo di supporto di Node.
+Il package manager è fissato a pnpm 10.34.5.
+
+```sh
+npm install --global pnpm@10.34.5
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Aprire `http://localhost:3000`; interrompere con Ctrl+C. L'installazione globale
+è opzionale: senza pnpm nel PATH usare `npm exec --yes --package=pnpm@10.34.5 -- pnpm <comando>`.
+Non serve PostgreSQL per installazione, controlli, build o pagina iniziale.
+
+Non sono richieste variabili d'ambiente. `.env.example` documenta i valori facoltativi.
+Per il worker, copiarlo in `apps/worker/.env`; per future variabili server web,
+in `apps/web/.env.local`. I comandi pnpm del worker vengono eseguiti nella sua directory.
+Non copiare credenziali nel client o in variabili `NEXT_PUBLIC_*`.
+`DATABASE_URL` resta facoltativa e non causa connessioni. Ogni futuro adapter dovrà
+richiederla esplicitamente prima dell'uso. I parser Zod rifiutano valori invalidi
+e riportano solo i nomi dei campi, mai i valori.
+
+## Comandi
+
+| Comando             | Funzione                                               |
+| ------------------- | ------------------------------------------------------ |
+| `pnpm dev`          | Compila i pacchetti richiesti e avvia solo Next.js     |
+| `pnpm build`        | Compila tutti i pacchetti, worker e web                |
+| `pnpm lint`         | ESLint condiviso e regole Next.js                      |
+| `pnpm typecheck`    | Controlli strict dei sette workspace, inclusi i test   |
+| `pnpm test`         | Vitest su sicurezza, environment, dominio e regole     |
+| `pnpm format`       | Formatta sorgenti, configurazioni e documenti          |
+| `pnpm format:check` | Verifica Prettier senza modifiche                      |
+| `pnpm worker:check` | Compila e avvia il worker, che stampa lo stato ed esce |
+
+`pnpm check` esegue in sequenza formato, lint, typecheck, test e build.
+
+I pacchetti esportano JavaScript e dichiarazioni da `dist`; Turbo ne rispetta le
+dipendenze. Dopo modifiche a un pacchetto condiviso durante `pnpm dev`, eseguire
+`pnpm exec turbo run build --filter=@site-compliance/shared`
+oppure riavviare `pnpm dev`. Per una libreria diversa cambiare il filtro.
+
+## Organizzazione
+
+```text
+apps/
+  web/                 Next.js App Router, React e Tailwind
+  worker/              Node.js TypeScript, senza scansione reale
+packages/
+  shared/              Contratti Zod, URL, env e costanti
+  scanner-core/        Orchestrazione e preflight di sicurezza
+  rules/               Valutatore e catalogo normativo vuoto
+  database/            Repository astratto per PostgreSQL
+  ui/                  Button e Field
+docs/
+  product-scope.md
+  architecture.md
+  compliance-model.md
+  security.md
+```
+
+Leggere [AGENTS.md](AGENTS.md), [architettura](docs/architecture.md) e
+[sicurezza](docs/security.md) prima di estendere il motore.
+La CI installa dal lockfile ed esegue formato, lint, typecheck, test e build.
+
+## Versioni e compatibilità
+
+Versioni fissate nei manifest e risolte in `pnpm-lock.yaml`: Next.js 16.3.5,
+React 19.3.0, Tailwind 4.3.3, Turbo 2.10.13, TypeScript 5.9.3, Vitest 4.1.11,
+Vite 7.3.6, ESLint 9.39.4, Prettier 3.9.8, Zod 4.6.5 e ipaddr.js 2.5.0.
+Verificabili con `pnpm list -r --depth 0`.
+
+TypeScript 5.9 rispetta il peer range di typescript-eslint 8.70.0 (<6.1).
+Vitest 4 e Vite 7 supportano il Node installato. ESLint 9 è segnalato come fuori
+supporto dal registro: rimane una dipendenza di sviluppo per compatibilità con i
+plugin import/react/jsx-a11y di eslint-config-next 16.3.5, che rifiutano ESLint 10
+con `strictPeerDependencies`. Aggiornarli insieme quando compatibili, senza
+disattivare il controllo dei peer. Lo script postinstall di `unrs-resolver` non è
+autorizzato; il resolver usa i binari opzionali distribuiti dal pacchetto, verificati
+dal lint. Nessuna approvazione indiscriminata degli script d'installazione.
+
+Configurazioni basate sulla documentazione ufficiale di
+[Next.js ESLint](https://nextjs.org/docs/app/api-reference/config/eslint) e
+[Tailwind PostCSS](https://tailwindcss.com/docs/installation/using-postcss).
+Non è stato riutilizzato codice, branding o layout di altri prodotti.
