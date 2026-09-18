@@ -2,15 +2,15 @@
 
 ## Confini e dipendenze
 
-| Modulo       | Responsabilità                                                    | Dipendenze interne   |
-| ------------ | ----------------------------------------------------------------- | -------------------- |
-| web          | Presentazione e future API; nessuna richiesta al sito inserito    | shared, ui           |
-| worker       | Processo per la futura esecuzione asincrona                       | scanner-core, shared |
-| scanner-core | Job, assemblaggio report, porta collector, preflight di sicurezza | shared, rules        |
-| rules        | Valutazioni pure con applicabilità esplicita                      | shared               |
-| database     | Porta repository destinata a PostgreSQL                           | shared               |
-| shared       | Schemi e tipi di dominio, environment, policy URL                 | Nessuna              |
-| ui           | Primitivi React essenziali                                        | Nessuna              |
+| Modulo       | Responsabilità                                                 | Dipendenze interne   |
+| ------------ | -------------------------------------------------------------- | -------------------- |
+| web          | Presentazione e future API; nessuna richiesta al sito inserito | shared, ui           |
+| worker       | Processo per la futura esecuzione asincrona                    | scanner-core, shared |
+| scanner-core | Job, report, trasporto HTTP protetto e collector di trasporto  | shared, rules        |
+| rules        | Valutazioni pure con applicabilità esplicita                   | shared               |
+| database     | Porta repository destinata a PostgreSQL                        | shared               |
+| shared       | Schemi e tipi di dominio, environment, policy URL              | Nessuna              |
+| ui           | Primitivi React essenziali                                     | Nessuna              |
 
 Ogni workspace espone solo il proprio export pubblico. I pacchetti compilano ESM
 e dichiarazioni TypeScript in `dist` con tsc. Gli import relativi usano `.js` per

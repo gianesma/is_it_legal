@@ -126,18 +126,18 @@ async function connect(
     assertRemoteAddress(selectedAddress, tcp.remoteAddress);
     let tls: TlsMetadata | null = null;
     if (url.protocol === "https:") {
-      const secure = connectTls({
-        socket: tcp,
-        ...(isIP(hostname) ? {} : { servername: hostname }),
-        rejectUnauthorized: true,
-        minVersion: "TLSv1.2",
-        ALPNProtocols: ["http/1.1"],
-        // Explicit original hostname/IP, never the pinned DNS address.
-        checkServerIdentity: (_name, certificate) => checkServerIdentity(hostname, certificate),
-      });
-      socket = secure;
-      secure.on("error", absorbError);
       try {
+        const secure = connectTls({
+          socket: tcp,
+          ...(isIP(hostname) ? {} : { servername: hostname }),
+          rejectUnauthorized: true,
+          minVersion: "TLSv1.2",
+          ALPNProtocols: ["http/1.1"],
+          // Explicit original hostname/IP, never the pinned DNS address.
+          checkServerIdentity: (_name, certificate) => checkServerIdentity(hostname, certificate),
+        });
+        socket = secure;
+        secure.on("error", absorbError);
         await waitConnected(secure, "secureConnect", signal);
         checkAborted(signal);
         if (!secure.authorized) throw new SecureTransportError("tls_error");

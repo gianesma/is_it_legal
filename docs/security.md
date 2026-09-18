@@ -131,6 +131,10 @@ o moduli DNS/TCP/TLS sostituiti, mantenendo le stesse verifiche di produzione; t
 dell'adapter impiegano il parser HTTP Node reale su socket in memoria.
 Sono coperti rebinding, pinning/peer, Host/SNI/certificato, redirect, limiti,
 timeout DNS/connessione/lettura, cancellazione, redazione ed evidenze parziali.
+I test dell'adapter verificano anche cancellazione di entrambe le query DNS,
+chiusura di TCP/TLS con handshake bloccato, chiusura del corpo parzialmente letto
+su timeout/cancellazione ed errori sincroni di inizializzazione TLS, classificati
+come tls_error senza dettagli nativi.
 Nessuna opzione pubblica allowPrivateNetwork, skipSsrfChecks o modalità di test.
 
 Prima dell'uso in produzione serviranno verifiche in un ambiente isolato della

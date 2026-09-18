@@ -1,4 +1,6 @@
 import { Socket } from "node:net";
+import type * as NativeNet from "node:net";
+import type * as NativeTls from "node:tls";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nativeIo } from "./native.js";
 import { createSecureHttpTransport, SecureHttpUrl } from "./index.js";
@@ -12,11 +14,11 @@ const mocks = vi.hoisted(() => ({
   identity: vi.fn(),
 }));
 vi.mock("node:net", async (original) => ({
-  ...(await original<typeof import("node:net")>()),
+  ...(await original<typeof NativeNet>()),
   createConnection: mocks.tcp,
 }));
 vi.mock("node:tls", async (original) => ({
-  ...(await original<typeof import("node:tls")>()),
+  ...(await original<typeof NativeTls>()),
   connect: mocks.tls,
   checkServerIdentity: mocks.identity,
 }));
@@ -57,7 +59,7 @@ class MemorySocket extends Socket {
 }
 let sockets: MemorySocket[] = [];
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   mocks.resolve4.mockResolvedValue(["8.8.8.8"]);
   mocks.resolve6.mockResolvedValue(["2606:4700:4700::1111"]);
   mocks.identity.mockReturnValue(undefined);
@@ -225,6 +227,87 @@ describe("native adapter with simulated TCP/TLS and real HTTP parser", () => {
     ).rejects.toMatchObject({ code: "tls_error" });
     expect(sockets[1]?.written).toBe("");
   });
+  it("sanitizes synchronous TLS initialization failures and closes TCP", async () => {
+    mocks.tls.mockImplementationOnce(() => {
+      throw new Error("TLS initialization: internal path and secret");
+    });
+    await expect(
+      createSecureHttpTransport().request({
+        url: SecureHttpUrl.parse("https://example.com/"),
+        method: "GET",
+      }),
+    ).rejects.toMatchObject({ code: "tls_error", stack: undefined });
+    expect(sockets[0]?.destroyed).toBe(true);
+    expect(sockets[0]?.written).toBe("");
+  });
+  it("cancels both pending DNS queries on deadline", async () => {
+    vi.useFakeTimers();
+    const rejectQueries: Array<(error: Error) => void> = [];
+    const pendingQuery = () =>
+      new Promise<string[]>((_resolve, reject) => rejectQueries.push(reject));
+    mocks.resolve4.mockImplementation(pendingQuery);
+    mocks.resolve6.mockImplementation(pendingQuery);
+    mocks.cancel.mockImplementation(() => {
+      rejectQueries.splice(0).forEach((reject) => reject(new Error("DNS cancelled")));
+    });
+    const request = createSecureHttpTransport().request({
+      url: SecureHttpUrl.parse("https://example.com/"),
+      method: "GET",
+    });
+    const assertion = expect(request).rejects.toMatchObject({ code: "timeout" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await assertion;
+    expect(mocks.resolve4).toHaveBeenCalledTimes(1);
+    expect(mocks.resolve6).toHaveBeenCalledTimes(1);
+    expect(mocks.cancel).toHaveBeenCalled();
+    expect(rejectQueries).toHaveLength(0);
+    expect(mocks.tcp).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("closes both TCP and TLS when the handshake stalls", async () => {
+    vi.useFakeTimers();
+    mocks.tls.mockImplementationOnce(() => {
+      const socket = new MemorySocket();
+      sockets.push(socket);
+      return socket;
+    });
+    const request = createSecureHttpTransport().request({
+      url: SecureHttpUrl.parse("https://example.com/"),
+      method: "GET",
+    });
+    const assertion = expect(request).rejects.toMatchObject({ code: "timeout" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await assertion;
+    expect(sockets).toHaveLength(2);
+    expect(sockets.every((socket) => socket.destroyed && socket.written === "")).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it.each(["timeout", "cancelled"])(
+    "closes a partially read native response on %s",
+    async (code) => {
+      vi.useFakeTimers();
+      mocks.tcp.mockImplementationOnce(() => {
+        const socket = new MemorySocket();
+        socket.reply = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nok";
+        sockets.push(socket);
+        queueMicrotask(() => socket.emit("connect"));
+        return socket;
+      });
+      const controller = new AbortController();
+      const request = createSecureHttpTransport().request({
+        url: SecureHttpUrl.parse("http://example.com/"),
+        method: "GET",
+        signal: controller.signal,
+      });
+      const assertion = expect(request).rejects.toMatchObject({ code, progress: { bytesRead: 2 } });
+      await vi.advanceTimersByTimeAsync(1);
+      if (code === "cancelled") controller.abort(new Error("private reason"));
+      else await vi.advanceTimersByTimeAsync(10_000);
+      await assertion;
+      expect(sockets[0]?.destroyed).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
   it("rejects hostname mismatch", async () => {
     mocks.identity.mockReturnValue(new Error("hostname mismatch and certificate subject"));
     await expect(
