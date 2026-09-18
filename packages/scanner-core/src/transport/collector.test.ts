@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createScanJob } from "../index.js";
+import { createScanJob, evaluateScanEvidence } from "../index.js";
 import { createTransport } from "./engine.js";
 import { collectorWithTransport } from "./collector.js";
 import { SecureTransportError } from "./contracts.js";
@@ -50,6 +50,33 @@ function fixture() {
   return { io, job };
 }
 describe("transport-only evidence collector", () => {
+  it("evaluates actual collector output offline with explicit scan and evaluation dates", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-09-18T09:00:30Z"));
+    try {
+      const { io, job } = fixture();
+      const collected = await collectorWithTransport(() => createTransport(io)).collect(
+        job,
+        new AbortController().signal,
+      );
+      const report = evaluateScanEvidence({
+        job: {
+          ...job,
+          status: "partial",
+          startedAt: "2026-09-18T09:00:30Z",
+          finishedAt: "2026-09-18T09:01:00Z",
+        },
+        evidence: collected.evidence,
+        evaluatedAt: "2026-09-18T09:02:00Z",
+        limitations: collected.limitations,
+      });
+      expect(report.evaluationRun?.summary.counts.no_concern_observed).toBe(4);
+      expect(report.evaluationRun?.evidenceIds).toEqual(collected.evidence.map((item) => item.id));
+      expect(JSON.stringify(report.evaluations)).not.toMatch(/secret-value|set-cookie|token=/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("produces schema-valid facts, upgrade, redirects, TLS and HSTS without personal values", async () => {
     const { io, job } = fixture();
     const collector = collectorWithTransport(() => createTransport(io));

@@ -4,8 +4,8 @@ Base TypeScript per una piattaforma di audit tecnico informativo di siti web
 pubblici. Mostrerà evidenze osservate, regole applicate, confidenza, rischi potenziali,
 suggerimenti e verifiche umane. Non fornisce consulenza o certificazione legale.
 
-La pagina iniziale funziona; l'URL non è inviato. Il worker esegue solo un controllo
-di avvio e termina. È disponibile un trasporto HTTP reale come libreria Node, con
+La pagina iniziale funziona; l'URL non è inviato. Il worker valida la configurazione,
+valuta una fixture locale sintetica e termina. È disponibile un trasporto HTTP reale come libreria Node, con
 collector di sole evidenze di trasporto. Nessun crawler, database attivo, account
 o collegamento pubblico alla scansione.
 
@@ -63,7 +63,7 @@ apps/
 packages/
   shared/              Contratti Zod, URL, env e costanti
   scanner-core/        Orchestrazione, trasporto HTTP protetto e collector
-  rules/               Valutatore e catalogo normativo vuoto
+  rules/               Catalogo tecnico, applicabilità e valutazione deterministica
   database/            Repository astratto per PostgreSQL
   ui/                  Button e Field
 docs/
@@ -147,5 +147,36 @@ Non è una valutazione normativa.
 `pnpm test` include test offline con DNS/TCP/TLS simulati e parser HTTP Node
 su socket in memoria. Nessun test usa Internet o autorizza reti private.
 Vedere [sicurezza](docs/security.md) per limiti applicati e isolamento ancora
-necessario. Le versioni dei contratti di dominio esistenti non sono cambiate e
-non sono state aggiunte dipendenze di produzione.
+necessario. Il trasporto e il formato del collector non sono stati modificati dal
+motore di regole; non sono state aggiunte dipendenze di produzione.
+
+## Valutazione offline, senza AI
+
+`pnpm worker:check` compila il percorso completo e valuta una fixture locale con
+timestamp fissi: stampa `local_fixture_evaluated_no_scan`, catalogo 1.0.0 e quattro
+controlli tecnici. Non scansiona example.com, non legge URL dalla CLI e non resta attivo.
+La valutazione è riproducibile e non usa SDK, modelli o servizi AI.
+
+API pura dopo la raccolta, con job terminale `completed` o `partial`:
+
+```ts
+import { evaluateScanEvidence } from "@site-compliance/scanner-core";
+
+// job, evidence e limitations sono dati già raccolti e validati, non URL da visitare.
+const report = evaluateScanEvidence({
+  job,
+  evidence,
+  evaluatedAt: "2026-09-18T09:02:00Z",
+  limitations,
+});
+```
+
+Il report 1.1.0 contiene versione del catalogo, applicabilità, riferimenti e stati
+non determinabili. Sono ancora leggibili i report 1.0.0. Le baseline verificano
+HTTPS finale, connessione TLS verificata, downgrade e presenza HSTS; non determinano
+obblighi legali. Il matching geografico UE27/GB e `worldwide` non garantisce copertura
+normativa. Dettagli e strategia di pubblicazione nel [modello](docs/compliance-model.md).
+
+I test includono il percorso collector → scanner-core → regole → report con IO
+simulato, il worker locale, l'integrità del catalogo pubblicato e guardie contro
+dipendenze AI/IO nel motore. Nessun test effettua richieste Internet.

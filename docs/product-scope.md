@@ -25,13 +25,21 @@ inconcludente, con rischio non determinato.
 
 ## Incluso nella base attuale
 
-Monorepo funzionante, homepage neutra, worker di solo avvio, contratti validati,
-valutatore puro, repository astratto, trasporto HTTP reale con pinning DNS/socket,
-collector di sole evidenze di trasporto, test offline, documentazione e CI. Il catalogo normativo è intenzionalmente vuoto.
+Monorepo funzionante, homepage neutra, worker con fixture offline e uscita immediata,
+contratti validati, repository astratto, trasporto HTTP reale con pinning DNS/socket,
+collector di sole evidenze di trasporto, test offline, documentazione e CI.
+Il catalogo tecnico 1.0.0 valuta destinazione HTTPS, TLS verificato, downgrade nei
+redirect e presenza HSTS. Non contiene regole legali. Applicabilità e valutazioni
+sono pure, deterministiche e versionate; nessuna AI è usata durante le scansioni.
+
+Il matching distingue sede e mercati e supporta il gruppo UE27 e il paese GB.
+`worldwide` seleziona gli ambiti attualmente supportati, non tutte le leggi mondiali;
+giurisdizioni sconosciute e copertura incompleta richiedono revisione. Il riepilogo
+mostra rischio tecnico massimo e conteggi, mai un punteggio di legalità.
 
 ## Escluso
 
-Crawling, scansioni avviabili dalla UI/CLI, deduzione automatica della giurisdizione, catalogo di
+Crawling, scansioni avviabili dalla UI/CLI, deduzione automatica della legge applicabile, catalogo di
 leggi pronto all'uso, code e scheduler reali, schema/driver PostgreSQL,
 autenticazione, pagamenti, email, AI/API esterne, dashboard, deploy e branding.
 
@@ -41,3 +49,6 @@ Prima di attivare un servizio di scansione: verifica infrastrutturale del traspo
 protetto, isolamento egress, quote globali, policy di conservazione/redazione,
 applicabilità e prime regole revisionate. Fonti e date devono essere controllate
 prima di pubblicare regole; i test sintetici non costituiscono fonti normative.
+Cookie/banner, informative, moduli e dati aziendali restano rinviati perché mancano
+collector dedicati e prove affidabili. L'interpretazione normativa richiederà
+revisione umana qualificata; la presenza di HTTPS o HSTS non la sostituisce.

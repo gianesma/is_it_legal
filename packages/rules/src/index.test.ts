@@ -57,7 +57,10 @@ const evaluator: RuleEvaluator = () => ({
 });
 
 describe("versioned rule evaluation", () => {
-  it("ships no unreviewed normative rules", () => expect(ruleCatalog).toEqual([]));
+  it("ships technical baselines only, not normative rules", () => {
+    expect(ruleCatalog).toHaveLength(4);
+    expect(ruleCatalog.every((rule) => rule.category === "technical_baseline")).toBe(true);
+  });
   it("preserves rule identity, version, jurisdiction and evidence", () => {
     expect(evaluateRule(rule, [evidence], context, evaluator)).toMatchObject({
       ruleId: rule.id,

@@ -14,10 +14,10 @@ integrazioni esterne o credenziali senza un compito che li richieda.
 ## Struttura
 
 - `apps/web`: Next.js App Router, pagina provvisoria e future API.
-- `apps/worker`: processo Node separato; attualmente valida la configurazione ed esce.
+- `apps/worker`: processo Node separato; valida la configurazione, valuta una fixture locale ed esce.
 - `packages/shared`: schemi Zod, tipi derivati, URL ed environment.
 - `packages/scanner-core`: orchestrazione, trasporto HTTP Node protetto e collector di trasporto.
-- `packages/rules`: metadati versionati e valutazione; catalogo normativo vuoto.
+- `packages/rules`: catalogo tecnico versionato, applicabilità e valutazione pure; nessuna regola legale.
 - `packages/database`: interfaccia repository destinata a PostgreSQL, senza adapter.
 - `packages/ui`: componenti React essenziali.
 - `docs`: ambito, architettura, modello di conformità e sicurezza.
@@ -33,6 +33,21 @@ Non aggiungere dipendenze di produzione senza una motivazione concreta.
 Aggiornare documentazione e test quando cambiano contratti, regole o sicurezza.
 Una regola richiede ID, versione, giurisdizione, fonte e intervallo di validità.
 Non modificare retroattivamente versioni già utilizzate nei report.
+
+## MVP deterministico senza AI
+
+Nessuna AI durante le scansioni: niente SDK/provider LLM, modelli locali, prompt,
+embedding, database vettoriali, classificazioni AI o variabili env AI, neppure
+tramite dipendenze indirette. I valutatori sono funzioni pure, senza rete, clock
+implicito o casualità. Passare timestamp espliciti. Una futura analisi opzionale
+separata richiederà una decisione architetturale; non predisporre codice vuoto.
+Usare `evaluateCatalog` o `evaluateScanEvidence` per il percorso completo.
+Il catalogo 1.0.0 contiene soltanto quattro baseline di trasporto. `worldwide`
+espande gli ambiti supportati e conserva un avviso di revisione, non copertura mondiale.
+Non nascondere esiti inconcludenti, manuali o errori nel riepilogo.
+Il lock in `packages/rules/publications` vincola metadati, logica e contratti:
+dopo la pubblicazione, nuove semantiche richiedono nuove versioni e snapshot
+conservati, non l'aggiornamento del vecchio hash per far passare i test.
 
 ## Comandi dalla root
 

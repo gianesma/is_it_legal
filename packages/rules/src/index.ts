@@ -25,8 +25,9 @@ export type RuleEvaluator = (
   context: EvaluationContext,
 ) => AutomaticDecision;
 
-/** No shipped legal rules. Each future rule requires source review and a versioned evaluator. */
-export const ruleCatalog: readonly ComplianceRule[] = Object.freeze([]);
+export * from "./catalog.js";
+export * from "./applicability.js";
+export * from "./engine.js";
 
 export function evaluateRule(
   definition: ComplianceRule,
