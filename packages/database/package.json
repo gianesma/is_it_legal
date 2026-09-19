@@ -7,17 +7,35 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./postgres": {
+      "types": "./dist/postgres.d.ts",
+      "browser": null,
+      "node": "./dist/postgres.js"
+    },
+    "./migrations": {
+      "types": "./dist/migrations.d.ts",
+      "browser": null,
+      "node": "./dist/migrations.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "migrations"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --exclude integration/**",
+    "test:database": "vitest run --config vitest.database.config.ts",
+    "db:migrate": "node dist/migrate-cli.js",
+    "db:migrate:test": "node dist/migrate-cli.js --test"
   },
   "dependencies": {
-    "@site-compliance/shared": "workspace:*"
+    "@site-compliance/shared": "workspace:*",
+    "pg": "8.23.0"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
   }
 }

@@ -64,7 +64,7 @@ packages/
   shared/              Contratti Zod, URL, env e costanti
   scanner-core/        Orchestrazione, trasporto HTTP protetto e collector
   rules/               Catalogo tecnico, applicabilità e valutazione deterministica
-  database/            Repository e adapter in memoria, futuro PostgreSQL
+  database/            Repository in memoria e PostgreSQL, migrazioni SQL
   ui/                  Button e Field
 docs/
   product-scope.md
@@ -250,7 +250,30 @@ gestita, mentre un errore operativo del servizio non garantisce finalizzazione.
 `pnpm worker:check` verifica il percorso invio → acquisizione → collector HTML
 offline → regole → report e aggiunge `queueFixture` all'output sintetico. Non
 accetta URL CLI, non effettua rete e termina dopo la verifica della coda vuota.
-I comandi restano invariati; sono aggiunti soltanto collegamenti a workspace
-esistenti, nessuna dipendenza esterna. La memoria è volatile e l'acquisizione
-atomica vale nella stessa istanza; persistenza, leasing e recupero dopo crash
-restano rinviati a PostgreSQL. Dettagli nell'[architettura](docs/architecture.md).
+La memoria è volatile e l'acquisizione atomica vale nella stessa istanza. Entrambi
+gli adapter implementano lease, ownership, recupero e transizioni monotone.
+
+## Persistenza PostgreSQL
+
+`@site-compliance/database/postgres` espone pool e repository Node-only con
+`pg@8.23.0`; `@types/pg@8.23.1` è solo per lo sviluppo. Richieste/report JSONB
+validati convivono con colonne di scheduling, vincoli SQL e migrazioni forward-only
+con SHA-256 e advisory lock transazionale. L'idempotenza concorrente usa UNIQUE
+e ON CONFLICT; le claim usano FOR UPDATE SKIP LOCKED. Lease scadute sono recuperabili,
+incrementano attempt e invalidano il vecchio owner, senza riacquisire job terminali.
+
+Il default del worker rimane in memoria. Per scegliere PostgreSQL servono
+`SCAN_REPOSITORY=postgresql` e `DATABASE_URL`; migrazioni esplicite prima del run-once.
+Il worker acquisisce un solo job esistente, usa esclusivamente l'executor offline
+e chiude il pool. Non inserisce job, non migra automaticamente, non abilita API/UI.
+
+Comandi: `pnpm db:migrate`, `pnpm db:migrate:test`, `pnpm test:database` e
+`pnpm check:all`. I test normali restano offline. La suite reale richiede
+`TEST_DATABASE_URL` sul database esatto `site_compliance_scanner_test` e
+`ALLOW_TEST_DATABASE_RESET=1`; pulisce esclusivamente gli oggetti del progetto in
+quel database dedicato. La CI usa PostgreSQL 18.6 con healthcheck.
+
+Docker/Compose e PostgreSQL locale non sono disponibili nell'ambiente di sviluppo
+usato per questo incremento; nessun software di sistema è stato installato.
+Schema, avvio su un server già disponibile, ruoli, lease, limiti, separazione tra
+sviluppo/test/produzione e verifiche sono descritti in [docs/database.md](docs/database.md).

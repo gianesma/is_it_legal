@@ -94,6 +94,7 @@ describe("runtime and publication boundaries", () => {
       "zod",
       "ipaddr.js",
       "parse5",
+      "pg",
       "next",
       "react",
       "react-dom",

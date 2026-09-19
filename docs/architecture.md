@@ -8,7 +8,7 @@
 | worker       | Composizione run-once su coda/fixture offline                  | scanner-core, shared, database            |
 | scanner-core | Job, application service, report, trasporto e collector        | shared, rules, database (porta tipizzata) |
 | rules        | Valutazioni pure con applicabilità esplicita                   | shared                                    |
-| database     | Porta repository e adapter in memoria; PostgreSQL futuro       | shared                                    |
+| database     | Porta repository, memoria, PostgreSQL e migrazioni separate    | shared                                    |
 | shared       | Schemi e tipi di dominio, environment, policy URL              | Nessuna                                   |
 | ui           | Primitivi React essenziali                                     | Nessuna                                   |
 
@@ -34,15 +34,16 @@ la homepage al worker.
 
 Il worker carica l'eventuale `.env` locale con l'API Node, valida configurazione,
 valuta fixture sintetiche locali di regole e raccolta HTML attraverso scanner-core, stampa versione del
-catalogo, conteggi e limiti senza URL o segreti ed esce. Non apre connessioni né timer.
-`ScanRepository` implementa ora il ciclo in memoria descritto sotto, con operazioni
-atomiche e token interno di acquisizione. Leasing, recupero dopo crash, retry e
-coordinamento distribuito restano da implementare prima di attivare più processi.
+catalogo, conteggi e limiti senza URL o segreti ed esce. Il default resta in memoria.
+Con selezione esplicita PostgreSQL apre un pool, acquisisce al massimo un job già
+presente ed esegue soltanto l'executor offline, poi chiude il pool. `ScanRepository`
+offre operazioni atomiche, ownership, lease e recupero; scheduler permanente,
+backoff e scansioni reali restano esclusi.
 
 ## Decisioni deliberate
 
-- PostgreSQL è la destinazione prevista; nessun ORM, driver, schema o migrazione
-  finché non sono noti access pattern e lifecycle dei job.
+- PostgreSQL persiste il lifecycle tramite pg, senza ORM. Schema SQL, vincoli,
+  indici e migrazioni sono separati dal runtime, descritti in [database.md](database.md).
 - Zod è una dipendenza runtime per validare input, report ed env e derivarne i tipi.
 - ipaddr.js centralizza il parsing/classificazione IPv4/IPv6, evitando una policy
   basata solo su regex. Sono comunque obbligatori pinning ed egress isolation.
@@ -63,7 +64,8 @@ sessione. Il worker può partire senza un database.
 
 La CI usa Node 22 e pnpm fissato in packageManager, installazione frozen,
 Prettier, ESLint, typecheck, Vitest e build Next/worker. I test usano evidenze e
-resolver sintetici: nessun sito pubblico è interrogato e nessun DB è necessario.
+resolver sintetici: nessun sito pubblico è interrogato. Solo la suite separata
+`test:database` richiede PostgreSQL; la CI usa un service 18.6 con healthcheck.
 I limiti SSRF ancora da implementare sono elencati in [security.md](security.md).
 
 ## Confine Node di rete
@@ -239,7 +241,7 @@ manifest e logica del catalogo 1.0.0 sono conservati. La selezione esplicita
 Il worker stampa anche le quattro nuove valutazioni della fixture HTML locale
 (candidata privacy interna e modulo email/messaggio), poi termina.
 
-## Application layer asincrono in memoria
+## Application layer asincrono
 
 `@site-compliance/scanner-core/application` è un ingresso Node-only separato:
 non modifica l'ingresso scanner bloccato dai catalog lock. Offre
@@ -267,7 +269,8 @@ running / qualsiasi fase attiva -> failed / stessa fase, con errore pubblico
 ```
 
 Non si salta una fase e non si torna indietro; ripetere la stessa fase è innocuo.
-Un job terminale non viene riacquisito. Il tentativo passa da 0 a 1 alla claim.
+Un job terminale non viene riacquisito. Il tentativo passa da 0 a 1 alla claim e
+incrementa ad ogni recupero di una lease scaduta, mantenendo la fase raggiunta.
 La fase `validating_target` non significa DNS già verificato: qui sono disponibili
 solo la validazione sintattica e il controllo del target dell'adapter offline.
 La verifica di connessione resta responsabilità esclusiva del trasporto sicuro.
@@ -295,10 +298,10 @@ deve riferire job, richiesta canonica, date e catalogo corretti. Ogni lettura o
 scrittura restituisce copie isolate, inclusi oggetti annidati.
 
 L'adapter Map non effettua await fra lettura/verifica/scrittura. L'atomicità vale
-solo nello stesso processo/istanza: non è una coda distribuita, non è durevole, non
-ha lease/scadenze e non recupera job running dopo un crash. Se falliscono sia la
-scrittura del report sia quella di fallimento, il servizio restituisce un errore
-operativo, non finge un job terminale; il futuro adapter dovrà gestire riconciliazione.
+solo nello stesso processo/istanza: non è una coda distribuita né durevole. Le lease
+usano un clock iniettabile; PostgreSQL usa esclusivamente il clock del database.
+Se falliscono sia la scrittura del report sia quella di fallimento, il servizio
+restituisce un errore operativo e il job potrà essere recuperato dopo scadenza.
 Errori dell'executor e clock gestibili vengono finalizzati con errore pubblico;
 notifiche tardive non possono mutare job terminali.
 
@@ -306,14 +309,17 @@ Il worker compone repository in memoria ed executor offline sulle fixture HTML
 esistenti. Inserisce un job fisso, chiama runNext una volta e verifica la coda
 vuota, stampa solo riepiloghi ed esce. Nessun argomento CLI avvia scansioni; l'adapter
 rifiuta destinazioni diverse da quella fittizia prevista senza fallback di rete.
-Le nuove dipendenze sono soltanto collegamenti a workspace già esistenti: scanner
-usa la porta database e worker ne compone l'adapter. Nessuna dipendenza esterna nuova.
+Scanner usa la porta database e worker ne compone l'adapter. L'ingresso separato
+`database/postgres` importa pg e non è disponibile nel browser. La selezione
+persistente richiede configurazione esplicita e non inserisce job fixture.
 
-Prossimo adapter: PostgreSQL con vincolo univoco sull'ambito/chiave di idempotenza,
-transazioni per creazione e completamento, acquisizione bloccata/atomica e ownership
-verificata nelle scritture. Leasing, fencing e recupero dopo crash vanno progettati
-prima della concorrenza distribuita. Web/API resteranno separati da collector e rete;
-si limiteranno ai use case autorizzati. Nessuna AI nel runtime.
+PostgreSQL usa UNIQUE/ON CONFLICT per l'idempotenza, CTE con FOR UPDATE SKIP LOCKED
+per claim/recovery e row lock con confronto del token e clock_timestamp per ogni
+mutazione. Richieste e risultati sono JSONB validati; vincoli e trigger SQL
+proteggono stati, ownership e fasi. Le migrazioni ordinate sono atomiche sotto
+advisory lock, con checksum immutabili. Entrambi gli adapter condividono transizioni
+pure e test comportamentali. Dettagli e limiti in [database.md](database.md).
+Web/API restano separati da collector e rete. Nessuna AI nel runtime.
 
 ### Semantica terminale e copertura tecnica
 

@@ -1,0 +1,174 @@
+# Persistenza PostgreSQL dei job
+
+Il repository conserva lo stesso ciclo di vita dell'adapter in memoria. Non abilita
+API, homepage, scansioni Internet o un worker permanente. Ingresso Node-only:
+`@site-compliance/database/postgres`; il barrel principale mantiene porta e memoria.
+Il runtime non applica migrazioni automaticamente.
+
+## Driver e configurazione
+
+`pg@8.23.0` è il solo nuovo driver runtime; `@types/pg@8.23.1` serve alla compilazione
+strict. Nessun ORM, Redis o framework di code. Il manifest pubblicato di pg richiede
+Node >=16, compatibile con Node 20.19/22/24 del progetto. Il lockfile fissa anche
+le dipendenze transitive. La CI usa `postgres:18.6`, senza tag latest.
+Riferimenti: [node-postgres](https://node-postgres.com/),
+[supporto PostgreSQL](https://www.postgresql.org/support/versioning/).
+
+Il parser condiviso richiede una DATABASE_URL PostgreSQL con host e database
+espliciti, senza fragment o parametri di query. Questo evita override nascosti di
+host/opzioni nella stringa. `DATABASE_SSL=disable` è il default per sviluppo;
+in produzione usare `verify-full`, certificato server verificabile e trust store
+gestito. Non è disponibile una modalità TLS che ignori gli errori del certificato.
+Le credenziali sono configurazione server, mai input del job.
+
+Il pool è lazy: massimo 4 connessioni, attesa connessione 5 s, idle 10 s, statement
+10 s, attesa risposta client 15 s, lock 5 s, transazione inattiva 15 s. Il proprietario del pool deve sempre
+attendere `pool.end()` in finally. Worker e CLI lo fanno anche in caso di errore.
+Gli errori operativi vengono ridotti a messaggi fissi senza cause native; anche
+l'evento di errore di un client idle viene gestito senza stampare dati del driver.
+
+## Schema e migrazioni
+
+`001_scan_jobs.sql` crea `schema_migrations` e `scan_jobs`. Il job contiene ID
+opaco, richiesta canonica JSONB, fingerprint SHA-256, chiave idempotente opzionale,
+catalogo, stato, fase, tentativo, report/errore JSONB, ownership e lease interne.
+Gli istanti sono timestamptz: creazione, aggiornamento, inizio, fine e lease.
+Le date lette diventano ISO UTC con precisione al millisecondo. Richiesta, report
+ed errore passano dagli schemi esistenti; la lettura verifica anche fingerprint e
+coerenza dell'intero ManagedScanJob. JSON non validato non esce dal repository.
+
+CHECK impongono report per completed/partial, errore per failed, mutua esclusione,
+ownership e lease soltanto per running, date coerenti, fase e tentativo coerenti.
+I collegamenti del report a ID, richiesta, stato e catalogo sono verificati anche
+in SQL. La validazione completa dei report versionati e dei messaggi pubblici
+resta in Zod. `002_monotone_transitions.sql` aggiunge un trigger: fase monotona,
+nessun salto, immutabilità dei terminali e dei dati di submission, incremento del
+tentativo solo all'acquisizione e nessun cambio owner prima della scadenza.
+
+Indici: PK ID, UNIQUE chiave idempotente (NULL distinti), UNIQUE token attivi,
+indice parziale coda per creazione/ID e indice parziale recovery per scadenza.
+L'ordinamento degli ID usa COLLATE "C", coerente con il confronto della memoria.
+
+Il runner legge solo SQL distribuito con il pacchetto, nomi numerati univoci in
+ordine lessicografico, checksum SHA-256 dei byte UTF-8 esatti. `.gitattributes`
+mantiene LF nei file SQL. Registra nome/checksum/data. Un'unica transazione
+comprende l'intero batch: ogni migrazione è transazionale e il fallimento annulla
+anche quelle precedenti del batch. Prima del bootstrap acquisisce
+`pg_advisory_xact_lock(1935892846, 1)`: due runner non possono intercalare DDL o
+verifica dello storico. La seconda esecuzione non modifica nulla. Checksum cambiati,
+migrazioni mancanti o inserite prima dello storico applicato sono rifiutati.
+Non modificare una migrazione pubblicata: aggiungere il prossimo file numerato.
+Nessun rollback distruttivo automatico; un batch oltre i timeout richiede un piano
+di migrazione revisionato, non la disattivazione implicita dei limiti runtime.
+
+## Idempotenza e acquisizione
+
+Create usa una transazione e `INSERT ... ON CONFLICT (idempotency_key) DO NOTHING`.
+Un INSERT concorrente attende il vincitore; una successiva SELECT a READ COMMITTED
+ne vede il risultato e confronta richiesta canonica e catalogo, non solo l'hash.
+Payload equivalente restituisce existing, diverso conflict. Senza chiave ogni
+invio crea un job diverso; nessuna deduplica per URL. La chiave è globale nella
+tabella: non esiste ancora separazione per utente/tenant.
+
+La claim usa una CTE con:
+
+```sql
+SELECT id FROM scan_jobs
+WHERE status = 'queued'
+   OR (status = 'running' AND lease_expires_at <= clock_timestamp())
+ORDER BY created_at, id COLLATE "C"
+FOR UPDATE SKIP LOCKED LIMIT 1
+```
+
+Nella stessa istruzione UPDATE e transazione assegna running, token opaco fresco,
+lease e tentativo incrementato. Coda vuota restituisce null. Sotto concorrenza
+sceglie il più vecchio tra i job non bloccati. Terminali esclusi.
+
+## Lease, ownership e crash
+
+`SCAN_LEASE_MS` è configurabile tra 1 s e 1 h, default 120 s. Soltanto il clock
+PostgreSQL (`clock_timestamp()`) decide validità/scadenza e durata; i timestamp
+del dominio rimangono espliciti e devono avanzare monotonicamente. Il confronto
+della lease avviene dopo il row lock ed è ripetuto nella UPDATE finale: una lunga
+validazione o attesa non permette di usare una lease già scaduta.
+
+`renewLease` verifica owner/stato/scadenza e usa GREATEST per non accorciare una
+lease valida. Non cambia il timestamp di progresso del dominio. `updatePhase`,
+`completeJob`, `failJob` verificano le stesse condizioni. Risultati strutturati:
+updated con job, not_found, ownership_lost, invalid_state. Input/report invalidi
+restano errori di validazione/operativi; un normale conflitto non è un'eccezione.
+
+Dopo scadenza `claimNext` può riassegnare il job incrementando attempt. Mantiene
+startedAt e fase raggiunta: il nuovo executor ripete la raccolta offline e il
+servizio tollera solo le notifiche precedenti alla fase già salvata, continuando a
+verificare la sequenza interna dell'executor. Non riprende buffer o effetti esterni.
+L'esecuzione è quindi almeno una volta, non exactly-once. Il token deve essere
+nuovo per ogni acquisizione: il worker usa randomUUID. Il vecchio owner, anche se
+riprende dopo il crash, non può rinnovare, avanzare, completare o fallire il job.
+Completamento e fallimento salvano atomicamente il risultato e cancellano lease/token.
+La credenziale e la scadenza stanno in ScanClaim interno, mai nel job pubblico.
+
+Il servizio rinnova ai cambi di fase; non c'è heartbeat periodico. Un'operazione
+che dura più della lease perde ownership e potrà essere ripetuta. Nessun massimo
+tentativi, backoff, scheduler permanente o scansione Internet è aggiunto.
+
+La memoria condivide le transizioni pure e la suite comportamentale, usa una Map
+senza await tra controllo/scrittura e un clock lease iniettabile. Offre la stessa
+semantica ma non durabilità o coordinamento tra processi. Nessuna simulazione SQL.
+
+## Sviluppo locale e verifiche
+
+Nell'ambiente di implementazione Docker/Compose e PostgreSQL Windows non sono
+disponibili. La distribuzione WSL presente non parte perché manca la virtualizzazione.
+Non è stato installato software di sistema e non sono stati creati container o
+volumi. Non viene aggiunto un comando di avvio/arresto per infrastruttura assente.
+
+Su un PostgreSQL 18.6 già gestito localmente, predisporre con gli strumenti
+amministrativi esistenti due database separati: `site_compliance_scanner_dev` e
+`site_compliance_scanner_test`, con ruoli di sviluppo dedicati. Ascoltare solo su
+loopback; la porta è quella scelta nella URL (es. 5432 o 55432). Non riutilizzare
+database o credenziali di produzione. Il progetto non avvia o arresta quel server.
+
+Configurare le variabili di `.env.example` nella shell oppure in
+`packages/database/.env` per migrazioni/test, `apps/worker/.env` per il worker.
+Questi file sono ignorati da Git. La root non carica automaticamente `.env`.
+
+```text
+pnpm db:migrate       # DATABASE_URL: sviluppo o ambiente esplicitamente scelto
+pnpm db:migrate:test  # TEST_DATABASE_URL e ALLOW_TEST_DATABASE_RESET=1
+pnpm test:database    # suite reale separata, mai inclusa in pnpm test
+pnpm check           # format, lint, tipi, test offline e build
+pnpm worker:check    # default: memoria, fixture e verifica coda vuota
+pnpm check:all       # include anche migrazioni e test sul database dedicato
+```
+
+La suite database richiede pathname esatto `/site_compliance_scanner_test` e
+`ALLOW_TEST_DATABASE_RESET=1`; prima di pulire verifica anche current_database().
+Elimina soltanto le due tabelle e la funzione del progetto nel database dedicato,
+mai database, schemi generici o volumi. Questi oggetti del database test sono
+disposabili. Non eseguire più suite concorrenti nello stesso database test.
+Scadenze simulate tramite UPDATE controllate, senza sleep. La CI attende
+l'healthcheck del service postgres:18.6, applica migrazioni e lancia questa suite
+separatamente. Le password della CI sono esclusivamente fixture di test.
+
+Per un run-once persistente impostare esplicitamente `SCAN_REPOSITORY=postgresql`
+e DATABASE_URL, applicare prima le migrazioni, quindi `pnpm worker:check`.
+Il worker acquisisce al massimo un job esistente; non inserisce fixture persistenti,
+non applica DDL e chiude il pool. L'executor resta offline e rifiuta target diversi
+da `https://example.com/`, senza alcun fallback al trasporto reale.
+
+## Produzione futura
+
+Separare il ruolo migrazioni (DDL, proprietario degli oggetti) dal ruolo runtime
+(CONNECT, USAGE schema, SELECT/INSERT/UPDATE su scan_jobs; nessun DELETE, TRUNCATE,
+DDL o accesso in scrittura allo storico migrazioni). Usare schema/search_path
+controllati, revocare CREATE a ruoli non fidati, TLS verify-full, secret store,
+backup/restore provati, retention, quote e monitoraggio con messaggi minimizzati.
+Le query runtime parametrizzano tutti i dati. Non concedere al runtime privilegi
+per disabilitare i trigger. Il database è infrastruttura attendibile configurata
+dal server, non una destinazione fornita dall'utente: nessuna policy SSRF viene
+spostata qui o rimossa dal trasporto scanner.
+
+Prima di esporre job serviranno autorizzazione, ambito utente dell'idempotenza,
+policy di conservazione e DTO del client. Il prossimo incremento è un'API HTTP
+interna per creare e consultare job, mantenendo scansioni e connessioni nel worker.

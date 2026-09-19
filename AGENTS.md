@@ -18,7 +18,7 @@ integrazioni esterne o credenziali senza un compito che li richieda.
 - `packages/shared`: schemi Zod, tipi derivati, URL ed environment.
 - `packages/scanner-core`: orchestrazione, trasporto HTTP Node protetto, collector di trasporto e HTML statico limitato.
 - `packages/rules`: catalogo tecnico versionato, applicabilità e valutazione pure; nessuna regola legale.
-- `packages/database`: port repository con adapter in memoria; PostgreSQL resta futuro.
+- `packages/database`: port repository con adapter in memoria e PostgreSQL Node-only; migrazioni separate dal runtime.
 - `packages/ui`: componenti React essenziali.
 - `docs`: ambito, architettura, modello di conformità e sicurezza.
 

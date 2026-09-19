@@ -122,7 +122,7 @@ abilitare il servizio sono necessari:
 - Nessun altro canale di rete: future sottorisorse/browser, WebSocket, WebRTC,
   service worker, redirect client e download devono passare da una policy dedicata.
   In questa fase esiste parsing HTML statico limitato, ma non un browser.
-- Coda, deduplicazione, retry controllati, leasing, backoff/Retry-After, rate
+- Retry controllati, backoff/Retry-After, rate
   limiting distribuito, controllo degli abusi e policy di conservazione dei dati.
 - Nessuna autenticazione, compilazione o invio di form; non sono consentiti header
   arbitrari o cookie jar. Eventuali interazioni future col consenso vanno progettate
@@ -130,7 +130,7 @@ abilitare il servizio sono necessari:
 
 ## Verifica e riferimenti
 
-I test non contattano Internet e non aprono listener localhost. Usano IO simulato
+I test offline non contattano Internet e non aprono listener localhost. Usano IO simulato
 o moduli DNS/TCP/TLS sostituiti, mantenendo le stesse verifiche di produzione; test
 dell'adapter impiegano il parser HTTP Node reale su socket in memoria.
 Sono coperti rebinding, pinning/peer, Host/SNI/certificato, redirect, limiti,
@@ -238,8 +238,44 @@ log. Prima di una futura API serviranno autorizzazione, DTO appropriati, retenti
 e ambito utente per l'idempotenza, oggi globale nella singola istanza repository.
 
 Il token di acquisizione è interno e non compare nel job. La memoria impedisce
-doppie acquisizioni solo nella stessa istanza: non offre lease distribuiti,
-durabilità o recupero dopo crash. Se il repository non consente neppure di salvare
+doppie acquisizioni solo nella stessa istanza: implementa lease e recupero ma non
+durabilità o coordinamento distribuito. PostgreSQL persiste questi contratti.
+Se il repository non consente neppure di salvare
 il fallimento, il servizio restituisce un errore operativo senza dichiarare il job
 finalizzato. Isolamento egress, firewall e quote condivise restano necessari prima
 di abilitare scansioni reali; questo incremento non cambia policy o budget SSRF.
+
+## Confine PostgreSQL
+
+La connessione al database è infrastruttura attendibile del server, configurata
+tramite parser condivisi; non usa URL derivati dai job. Tutta la rete diretta ai
+siti rimane nel trasporto protetto. Il driver pg è esposto solo tramite un subpath
+Node-only. Pool limitato e timeout impediscono attese illimitate; worker e runner
+rilasciano client in finally e attendono la chiusura del pool.
+
+Query con dati parametrizzate, JSONB riconvalidato alla lettura tramite gli schemi
+storici e ManagedScanJob, errori operativi a messaggio fisso. Non registrare URL di
+connessione, SQL con valori, richieste, report, token o errori originali del driver.
+Anche PostgreSQL, APM e log infrastrutturali devono evitare parametri e statement
+contenenti dati. Richieste e chiavi idempotenti richiedono retention e accessi
+limitati; il fingerprint non è anonimizzazione.
+
+Claim/recovery atomici con SKIP LOCKED, token opaco fresco per ogni acquisizione e
+scadenza decisa dal database. Ogni scrittura running verifica owner e lease dopo
+il row lock e nella UPDATE finale; un vecchio worker non può finalizzare un nuovo
+tentativo. Il rinnovo non accorcia la lease. Terminali senza ownership/lease;
+report obbligatorio per completed/partial, errore pubblico per failed. Le mutazioni
+normali restituiscono conflitti strutturati senza esporre dettagli PostgreSQL.
+
+Migrazioni eseguite separatamente dal runtime, transazionali, serializzate tramite
+advisory lock e con checksum SHA-256 verificati. In produzione usare ruoli distinti:
+DDL solo al migratore; runtime con CONNECT/USAGE e SELECT/INSERT/UPDATE su scan_jobs,
+senza DELETE, TRUNCATE, alterazione trigger o scrittura dello storico. Limitare
+search_path e CREATE nello schema. Usare `DATABASE_SSL=verify-full`, certificati
+verificabili, credenziali server in secret store e backup/restore verificati.
+
+La suite PostgreSQL reale è separata, senza traffico Internet; richiede database
+esatto `site_compliance_scanner_test`, flag esplicito e verifica current_database()
+prima di pulire gli oggetti dedicati. Nessuna pulizia di database generici o volumi.
+Sviluppo, test e produzione devono essere separati. Configurazione, privilegi e
+limiti del recupero sono documentati in [database.md](database.md).

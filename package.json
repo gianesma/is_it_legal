@@ -10,6 +10,10 @@
   },
   "scripts": {
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "db:migrate": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database db:migrate",
+    "db:migrate:test": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database db:migrate:test",
+    "test:database": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database test:database",
+    "check:all": "pnpm check && pnpm db:migrate:test && pnpm test:database && pnpm worker:check",
     "dev": "turbo run dev --filter=@site-compliance/web",
     "build": "turbo run build",
     "lint": "eslint . --max-warnings 0",

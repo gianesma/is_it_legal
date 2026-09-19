@@ -5,6 +5,7 @@ import {
   publicScanError,
   deriveScanTerminalStatus,
   scanReportSchema,
+  runningScanPhaseSchema,
 } from "@site-compliance/shared";
 import type {
   ManagedScanJob,
@@ -175,8 +176,20 @@ export function createScanApplication(dependencies: {
       let acceptingProgress = true;
       let progressFailed = false;
       let progress = Promise.resolve();
+      let executorPhase: RunningScanPhase = "validating_target";
       const advance = async (phase: RunningScanPhase) => {
-        current = await repository.updatePhase(current.id, token, phase, now());
+        const previous = runningScanPhaseSchema.options.indexOf(executorPhase);
+        const next = runningScanPhaseSchema.options.indexOf(phase);
+        if (next < previous || next > previous + 1) throw new ScanExecutionError("internal_error");
+        executorPhase = phase;
+        // Recovery replays the executor while preserving monotone persisted progress.
+        const before = runningScanPhaseSchema.options.findIndex((item) => item === current.phase);
+        const renewed = await repository.renewLease(current.id, token);
+        if (renewed.status !== "updated") throw new ScanExecutionError("internal_error");
+        if (next < before) return;
+        const result = await repository.updatePhase(current.id, token, phase, now());
+        if (result.status !== "updated") throw new ScanExecutionError("internal_error");
+        current = result.job;
       };
       try {
         const startedAt = current.startedAt;
@@ -209,7 +222,10 @@ export function createScanApplication(dependencies: {
           ...report,
           job: { ...report.job, status },
         });
-        current = await repository.completeJob(current.id, token, finalizedReport, now());
+        const completed = await repository.completeJob(current.id, token, finalizedReport, now());
+        if (completed.status !== "updated")
+          return failure(publicScanError("internal_error", current.phase));
+        current = completed.job;
         return { ok: true, value: current };
       } catch (error) {
         acceptingProgress = false;
@@ -229,7 +245,9 @@ export function createScanApplication(dependencies: {
             sanitizeScanFailure(progressFailed ? undefined : error, current.phase),
             timestamp,
           );
-          return { ok: true, value: saved };
+          return saved.status === "updated"
+            ? { ok: true, value: saved.job }
+            : failure(publicScanError("internal_error", current.phase));
         } catch {
           // A failed persistence operation is not reported as a successful finalization.
           return failure(publicScanError("internal_error", current.phase));

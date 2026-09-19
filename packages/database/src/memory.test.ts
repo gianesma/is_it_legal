@@ -83,8 +83,9 @@ describe("single-instance atomic memory repository", () => {
     expect((await repository.findJob("one"))?.status).toBe("running");
     input.job.status = "partial";
     const saved = await repository.completeJob("one", "token", input, time);
-    expect(saved.status).toBe("partial");
-    expect(saved.error).toBeUndefined();
+    if (saved.status !== "updated") throw new Error("Missing update");
+    expect(saved.job.status).toBe("partial");
+    expect(saved.job.error).toBeUndefined();
     expect(await repository.findReport("one")).toEqual(input);
   });
   it("returns empty acquisition without changing state", async () => {
@@ -149,24 +150,28 @@ describe("single-instance atomic memory repository", () => {
     await expect(repository.createJob(job())).rejects.toThrow();
     await expect(
       repository.updatePhase("one", "token", "collecting_evidence", time),
-    ).rejects.toThrow();
+    ).resolves.toEqual({ status: "invalid_state" });
     await expect(
       repository.failJob("one", "token", publicScanError("timeout", "waiting"), time),
-    ).rejects.toThrow();
+    ).resolves.toEqual({ status: "invalid_state" });
     const claim = await repository.claimNext(time, "token");
     if (!claim) throw new Error("Missing claim");
-    await expect(repository.completeJob("one", "token", report(claim.job), time)).rejects.toThrow();
+    await expect(repository.completeJob("one", "token", report(claim.job), time)).resolves.toEqual({
+      status: "invalid_state",
+    });
     await expect(
       repository.updatePhase("one", "other", "collecting_evidence", time),
-    ).rejects.toThrow();
-    await expect(repository.updatePhase("one", "token", "evaluating", time)).rejects.toThrow();
+    ).resolves.toEqual({ status: "ownership_lost" });
+    await expect(repository.updatePhase("one", "token", "evaluating", time)).resolves.toEqual({
+      status: "invalid_state",
+    });
     await repository.updatePhase("one", "token", "collecting_evidence", time);
     await expect(
       repository.updatePhase("one", "token", "validating_target", time),
-    ).rejects.toThrow();
+    ).resolves.toEqual({ status: "invalid_state" });
     await expect(
       repository.updatePhase("one", "token", "evaluating", "2026-09-18T00:00:00Z"),
-    ).rejects.toThrow();
+    ).resolves.toEqual({ status: "invalid_state" });
     expect((await repository.findJob("one"))?.phase).toBe("collecting_evidence");
   });
   it.each(["completed", "partial"] as const)(
@@ -178,23 +183,26 @@ describe("single-instance atomic memory repository", () => {
       await repository.updatePhase("one", "token", "finalizing", time);
       const source = report(claim.job, status);
       const result = await repository.completeJob("one", "token", source, time);
-      expect(result).toMatchObject({
+      if (result.status !== "updated") throw new Error("Missing update");
+      expect(result.job).toMatchObject({
         status,
         phase: "completed",
         attempt: 1,
         report: { job: { status } },
       });
-      expect(result.error).toBeUndefined();
+      expect(result.job.error).toBeUndefined();
       source.limitations.push("mutated source");
-      result.report?.limitations.push("mutated result");
+      result.job.report?.limitations.push("mutated result");
       expect((await repository.findReport("one"))?.limitations).toEqual([
         "Synthetic repository fixture, no collection",
       ]);
       expect(await repository.claimNext(time, "again")).toBeNull();
-      await expect(repository.completeJob("one", "token", source, time)).rejects.toThrow();
+      await expect(repository.completeJob("one", "token", source, time)).resolves.toEqual({
+        status: "invalid_state",
+      });
       await expect(
         repository.failJob("one", "token", publicScanError("timeout", "finalizing"), time),
-      ).rejects.toThrow();
+      ).resolves.toEqual({ status: "invalid_state" });
     },
   );
   it("rejects report mismatches without saving partial state", async () => {
@@ -221,13 +229,16 @@ describe("single-instance atomic memory repository", () => {
       publicScanError("timeout", "collecting_evidence"),
       time,
     );
-    expect(result).toMatchObject({
+    if (result.status !== "updated") throw new Error("Missing update");
+    expect(result.job).toMatchObject({
       status: "failed",
       phase: "collecting_evidence",
       error: { code: "timeout" },
     });
-    expect(result.report).toBeUndefined();
-    await expect(repository.updatePhase("one", "token", "evaluating", time)).rejects.toThrow();
+    expect(result.job.report).toBeUndefined();
+    await expect(repository.updatePhase("one", "token", "evaluating", time)).resolves.toEqual({
+      status: "invalid_state",
+    });
     expect(await repository.claimNext(time, "again")).toBeNull();
   });
 });

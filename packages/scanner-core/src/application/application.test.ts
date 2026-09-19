@@ -43,6 +43,39 @@ function setup(execute: ScanExecutor = executor, clock: () => string = () => tim
   return { application, repository };
 }
 describe("asynchronous scan application", () => {
+  it("handles structured ownership loss without claiming terminal persistence", async () => {
+    const { repository, application } = setup();
+    await application.submit(request);
+    vi.spyOn(repository, "renewLease").mockResolvedValue({ status: "ownership_lost" });
+    vi.spyOn(repository, "failJob").mockResolvedValue({ status: "ownership_lost" });
+    const complete = vi.spyOn(repository, "completeJob");
+    expect(await application.runNext()).toMatchObject({
+      ok: false,
+      error: { code: "internal_error" },
+    });
+    expect(complete).not.toHaveBeenCalled();
+    expect((await repository.findJob("job-1"))?.status).toBe("running");
+  });
+  it("replays an expired attempt while preserving persisted monotone phases", async () => {
+    let leaseClock = 0;
+    const repository = createMemoryScanRepository({ clock: () => leaseClock, leaseMs: 1000 });
+    const application = createScanApplication({
+      repository,
+      executor,
+      id: () => "recovered",
+      claimToken: () => "new-owner",
+      clock: () => time,
+    });
+    await application.submit(request);
+    await repository.claimNext(time, "old-owner");
+    await repository.updatePhase("recovered", "old-owner", "collecting_evidence", time);
+    await repository.updatePhase("recovered", "old-owner", "evaluating", time);
+    leaseClock = 1001;
+    expect(await application.runNext()).toMatchObject({
+      ok: true,
+      value: { status: "partial", attempt: 2 },
+    });
+  });
   it("fails without exposing an invalid executor report", async () => {
     const { application } = setup({
       async execute(input, context) {
