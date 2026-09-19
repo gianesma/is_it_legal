@@ -11,6 +11,7 @@
     "dev": "tsx watch src/index.ts"
   },
   "dependencies": {
+    "@site-compliance/database": "workspace:*",
     "@site-compliance/shared": "workspace:*",
     "@site-compliance/scanner-core": "workspace:*"
   },

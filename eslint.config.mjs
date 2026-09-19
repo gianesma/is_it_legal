@@ -26,6 +26,8 @@ export default defineConfig(
               group: [
                 "@site-compliance/scanner-core/transport",
                 "@site-compliance/scanner-core/transport/*",
+                "@site-compliance/scanner-core/html",
+                "@site-compliance/scanner-core/html/*",
               ],
               message:
                 "Transport is reserved for scanner-core and the worker; never import it into the web app.",

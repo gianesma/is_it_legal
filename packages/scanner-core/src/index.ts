@@ -13,6 +13,8 @@ import type {
   ScanReport,
 } from "@site-compliance/shared";
 import { evaluateCatalog } from "@site-compliance/rules";
+import { evaluateDocumentCatalog } from "@site-compliance/rules/documents";
+import { buildSiteEvidenceIndex } from "./html/evidence-index.js";
 export { evaluateRule } from "@site-compliance/rules";
 export * from "./security.js";
 
@@ -57,8 +59,13 @@ export function evaluateScanEvidence(input: {
   evidence: readonly ObservedEvidence[];
   evaluatedAt: string;
   limitations?: readonly string[];
+  /** Explicit replay of the historical technical catalog remains available. */
+  catalogVersion?: "1.0.0" | "1.1.0";
 }): ScanReport {
-  const result = evaluateCatalog(input);
+  const legacy = input.catalogVersion === "1.0.0";
+  const result = legacy
+    ? evaluateCatalog(input)
+    : evaluateDocumentCatalog(input, buildSiteEvidenceIndex(input.evidence));
   return scanReportSchema.parse({
     schemaVersion: "1.1.0",
     job: input.job,
@@ -66,8 +73,15 @@ export function evaluateScanEvidence(input: {
     ...result,
     limitations: [
       ...new Set([
-        "Transport-only technical baseline: legal obligations and site-wide compliance are not determined.",
-        "No HTML, cookie, banner, policy or form assessment has been performed.",
+        ...(legacy
+          ? [
+              "Transport-only technical baseline: legal obligations and site-wide compliance are not determined.",
+              "No HTML, cookie, banner, policy or form assessment has been performed.",
+            ]
+          : [
+              "Transport and static documentary baselines only: legal obligations, document adequacy and site-wide compliance are not determined.",
+              "No cookie, banner, consent or legal-content assessment. Same-page privacy references do not prove functional association to a form.",
+            ]),
         ...result.evaluationRun.coverageWarnings,
         ...(input.limitations ?? []),
       ]),

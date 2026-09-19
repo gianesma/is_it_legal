@@ -120,7 +120,7 @@ export const ruleScopeSchema = z.discriminatedUnion("kind", [
 ]);
 const catalogMetadata = {
   description: text,
-  category: z.literal("technical_baseline"),
+  category: z.enum(["technical_baseline", "documentary_baseline"]),
   status: z.enum(["draft", "active", "retired"]),
   scope: ruleScopeSchema,
   requiredData: z.array(text).min(1),
@@ -140,7 +140,8 @@ export const complianceRuleSchema = z
           url: z.url({ protocol: /^https?$/ }),
           reference: text,
           retrievedAt: timestamp,
-          kind: z.literal("technical_reference").optional(),
+          kind: z.enum(["technical_reference", "regulation", "regulator_guidance"]).optional(),
+          reviewedOn: z.iso.date().optional(),
         }),
       )
       .min(1),
@@ -165,8 +166,14 @@ export const complianceRuleSchema = z
 export const catalogRuleSchema = complianceRuleSchema
   .safeExtend({ ...catalogMetadata, id: id.max(79) })
   .refine(
-    (rule) => rule.normativeSources.every((source) => source.kind === "technical_reference"),
-    "Only explicitly classified technical references are supported by this catalog",
+    (rule) =>
+      rule.normativeSources.every((source) =>
+        rule.category === "technical_baseline"
+          ? source.kind === "technical_reference"
+          : (source.kind === "regulation" || source.kind === "regulator_guidance") &&
+            Boolean(source.reviewedOn),
+      ),
+    "Catalog sources require explicit classification and documentary review dates",
   );
 export const evaluationOutcomeSchema = z.enum([
   "no_concern_observed",

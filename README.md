@@ -5,8 +5,8 @@ pubblici. Mostrerà evidenze osservate, regole applicate, confidenza, rischi pot
 suggerimenti e verifiche umane. Non fornisce consulenza o certificazione legale.
 
 La pagina iniziale funziona; l'URL non è inviato. Il worker valida la configurazione,
-valuta una fixture locale sintetica e termina. È disponibile un trasporto HTTP reale come libreria Node, con
-collector di sole evidenze di trasporto. Nessun crawler, database attivo, account
+accoda ed esegue un job con fixture locali sintetiche e termina. È disponibile un trasporto HTTP reale come libreria Node, con
+collector di trasporto e HTML statico a navigazione limitata. Nessun crawler completo, database attivo, account
 o collegamento pubblico alla scansione.
 
 ## Setup locale
@@ -64,7 +64,7 @@ packages/
   shared/              Contratti Zod, URL, env e costanti
   scanner-core/        Orchestrazione, trasporto HTTP protetto e collector
   rules/               Catalogo tecnico, applicabilità e valutazione deterministica
-  database/            Repository astratto per PostgreSQL
+  database/            Repository e adapter in memoria, futuro PostgreSQL
   ui/                  Button e Field
 docs/
   product-scope.md
@@ -81,7 +81,7 @@ La CI installa dal lockfile ed esegue formato, lint, typecheck, test e build.
 
 Versioni fissate nei manifest e risolte in `pnpm-lock.yaml`: Next.js 16.3.5,
 React 19.3.0, Tailwind 4.3.3, Turbo 2.10.13, TypeScript 5.9.3, Vitest 4.1.11,
-Vite 7.3.6, ESLint 9.39.4, Prettier 3.9.8, Zod 4.6.5 e ipaddr.js 2.5.0.
+Vite 7.3.6, ESLint 9.39.4, Prettier 3.9.8, Zod 4.6.5, ipaddr.js 2.5.0 e parse5 8.0.1.
 Verificabili con `pnpm list -r --depth 0`.
 
 TypeScript 5.9 rispetta il peer range di typescript-eslint 8.70.0 (<6.1).
@@ -136,7 +136,9 @@ sullo stesso job senza una gestione condivisa del budget.
 Il trasporto rifiuta DNS privato/misto, connessioni a peer inattesi, redirect
 pericolosi, encoding diversi da identity e risposte oltre i budget. TCP usa
 direttamente l'IP verificato; HTTP/TLS conservano Host e identità originali.
-Nessun corpo, socket, stream o header grezzo viene restituito.
+Nessun corpo, socket, stream o header grezzo viene restituito in SecureHttpResponse.
+L'opzione consumeDocument consente al collector HTML di analizzare sincronicamente
+un buffer temporaneo limitato e azzerato al termine; non è un artefatto conservabile.
 
 Il collector conserva URL ridotti all'origine, catena di redirect, passaggio
 HTTP→HTTPS osservato, stato, presenza HSTS, versione TLS, date essenziali del
@@ -147,14 +149,16 @@ Non è una valutazione normativa.
 `pnpm test` include test offline con DNS/TCP/TLS simulati e parser HTTP Node
 su socket in memoria. Nessun test usa Internet o autorizza reti private.
 Vedere [sicurezza](docs/security.md) per limiti applicati e isolamento ancora
-necessario. Il trasporto e il formato del collector non sono stati modificati dal
-motore di regole; non sono state aggiunte dipendenze di produzione.
+necessario. Il formato del collector di trasporto e il catalogo 1.0.0 sono invariati;
+il trasporto ha due opzioni additive documentate sotto.
 
 ## Valutazione offline, senza AI
 
 `pnpm worker:check` compila il percorso completo e valuta una fixture locale con
 timestamp fissi: stampa `local_fixture_evaluated_no_scan`, catalogo 1.0.0 e quattro
-controlli tecnici. Non scansiona example.com, non legge URL dalla CLI e non resta attivo.
+controlli tecnici storici. Aggiunge catalogo 1.1.0 e quattro valutazioni documentali
+UE/GB della fixture HTML di due pagine, con candidata privacy interna e form di contatto.
+Non scansiona example.com, non legge URL dalla CLI e non resta attivo.
 La valutazione è riproducibile e non usa SDK, modelli o servizi AI.
 
 API pura dopo la raccolta, con job terminale `completed` o `partial`:
@@ -166,7 +170,7 @@ import { evaluateScanEvidence } from "@site-compliance/scanner-core";
 const report = evaluateScanEvidence({
   job,
   evidence,
-  evaluatedAt: "2026-09-18T09:02:00Z",
+  evaluatedAt: "2026-09-19T09:02:00Z",
   limitations,
 });
 ```
@@ -177,6 +181,76 @@ HTTPS finale, connessione TLS verificata, downgrade e presenza HSTS; non determi
 obblighi legali. Il matching geografico UE27/GB e `worldwide` non garantisce copertura
 normativa. Dettagli e strategia di pubblicazione nel [modello](docs/compliance-model.md).
 
+Il catalogo predefinito è 1.1.0: aggiunge soltanto reperibilità della candidata
+privacy e presenza di un riferimento nella pagina di un possibile modulo di
+contatto. Non verifica contenuto, validità del consenso, cookie o banner.
+Usa l'indice multipagina calcolato una sola volta; fonti UE/ICO e data di revisione
+2026-09-19 sono metadati fissi, mai richieste runtime. Per riprodurre il percorso
+tecnico precedente passare `catalogVersion: "1.0.0"` a `evaluateScanEvidence`.
+Non serve alcuna dipendenza o configurazione aggiuntiva.
+
 I test includono il percorso collector → scanner-core → regole → report con IO
 simulato, il worker locale, l'integrità del catalogo pubblicato e guardie contro
 dipendenze AI/IO nel motore. Nessun test effettua richieste Internet.
+
+## Collector HTML statico
+
+Nuova API Node-only `@site-compliance/scanner-core/html`:
+
+```ts
+import { createStaticHtmlCollector } from "@site-compliance/scanner-core/html";
+
+// Pseudocodice per il futuro worker autorizzato: nessuna CLI o API pubblica di scansione.
+const collector = createStaticHtmlCollector({ clock: () => new Date().toISOString() });
+// const result = await collector.collect(job, signal);
+```
+
+Nei test e nella fixture worker si inietta `transport: SecureHttpTransport`, senza
+opzioni che disabilitino SSRF. Il percorso reale usa esclusivamente il trasporto
+protetto, una sessione per raccolta. `parseHtmlDocument(document, context)` è il
+parser puro; nessun modello AI, browser o codice remoto eseguito.
+
+Le opzioni additive del trasporto sono `allowRedirect(target)` (sola restrizione,
+sincrona) e `consumeDocument(document)` (consumo sincrono del corpo limitato, senza
+conservazione). Senza queste opzioni il comportamento preesistente resta invariato.
+
+La coda usa l'origine finale della homepage e priorità privacy/cookie/legal/terms/
+contact, massimo 10 pagine/50 richieste. URL esterni solo registrati, query mai
+seguite, action dei form note escluse. Nessun invio dei form o download di risorse.
+HTML, valori di campi e script inline non compaiono nelle evidenze; restano hash,
+metadati, candidati, strutture minimizzate, conteggi e motivi di mancata analisi.
+
+È stato aggiunto `parse5@8.0.1` perché nel workspace non c'era un parser HTML:
+parser HTML5 con tipi e una sola dipendenza transitiva (`entities@8.1.0`), senza
+rete o browser. Versioni effettive nel lockfile; dettagli e assunzioni in
+[architettura](docs/architecture.md), [sicurezza](docs/security.md) e
+[modello delle evidenze](docs/compliance-model.md).
+
+## Ciclo di vita asincrono offline
+
+`@site-compliance/scanner-core/application` espone, solo in Node,
+`createScanApplication({ repository, executor, id, claimToken, clock })`.
+I metodi `submit`, `read` e `runNext` usano il port ScanRepository e un ScanExecutor
+iniettato; nessun executor di rete è attivato implicitamente. Il repository
+`createMemoryScanRepository` è esportato da `@site-compliance/database`.
+
+`submit` accetta i campi ScanRequest più `catalogVersion` (default 1.1.0, anche
+1.0.0 supportato) e `idempotencyKey` opzionale. Canonicalizza URL e mercati senza
+rete; worldwide non si combina con mercati espliciti. La stessa chiave con
+richiesta equivalente restituisce il job esistente, altrimenti un conflitto.
+Senza chiave non si deduplica, neppure a URL identico. L'ambito attuale della
+chiave è la singola istanza repository, non un utente autenticato.
+
+Gli stati seguono i contratti esistenti: queued → running → completed/partial
+oppure failed. Partial è un successo con report e copertura limitata, non un
+errore. Stato e fase sono distinti; i risultati terminali non vengono riaccodati.
+`runNext` restituisce null a coda vuota; un job failed restituito è un'esecuzione
+gestita, mentre un errore operativo del servizio non garantisce finalizzazione.
+
+`pnpm worker:check` verifica il percorso invio → acquisizione → collector HTML
+offline → regole → report e aggiunge `queueFixture` all'output sintetico. Non
+accetta URL CLI, non effettua rete e termina dopo la verifica della coda vuota.
+I comandi restano invariati; sono aggiunti soltanto collegamenti a workspace
+esistenti, nessuna dipendenza esterna. La memoria è volatile e l'acquisizione
+atomica vale nella stessa istanza; persistenza, leasing e recupero dopo crash
+restano rinviati a PostgreSQL. Dettagli nell'[architettura](docs/architecture.md).

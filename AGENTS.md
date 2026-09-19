@@ -14,11 +14,11 @@ integrazioni esterne o credenziali senza un compito che li richieda.
 ## Struttura
 
 - `apps/web`: Next.js App Router, pagina provvisoria e future API.
-- `apps/worker`: processo Node separato; valida la configurazione, valuta una fixture locale ed esce.
+- `apps/worker`: processo Node separato; valida la configurazione, esegue un job offline, verifica la coda vuota ed esce.
 - `packages/shared`: schemi Zod, tipi derivati, URL ed environment.
-- `packages/scanner-core`: orchestrazione, trasporto HTTP Node protetto e collector di trasporto.
+- `packages/scanner-core`: orchestrazione, trasporto HTTP Node protetto, collector di trasporto e HTML statico limitato.
 - `packages/rules`: catalogo tecnico versionato, applicabilità e valutazione pure; nessuna regola legale.
-- `packages/database`: interfaccia repository destinata a PostgreSQL, senza adapter.
+- `packages/database`: port repository con adapter in memoria; PostgreSQL resta futuro.
 - `packages/ui`: componenti React essenziali.
 - `docs`: ambito, architettura, modello di conformità e sicurezza.
 
@@ -42,7 +42,13 @@ tramite dipendenze indirette. I valutatori sono funzioni pure, senza rete, clock
 implicito o casualità. Passare timestamp espliciti. Una futura analisi opzionale
 separata richiederà una decisione architetturale; non predisporre codice vuoto.
 Usare `evaluateCatalog` o `evaluateScanEvidence` per il percorso completo.
-Il catalogo 1.0.0 contiene soltanto quattro baseline di trasporto. `worldwide`
+Il catalogo storico 1.0.0 contiene soltanto quattro baseline di trasporto.
+Il default di evaluateScanEvidence è 1.1.0: quattro controlli documentali UE/GB
+di reperibilità privacy e riferimento nella pagina di un possibile form di contatto,
+non adeguatezza giuridica. Il resolver e il motore generico restano 1.0.0.
+Calcolare buildSiteEvidenceIndex una sola volta; rules non dipende da scanner-core.
+Il vecchio hash resta invariato con snapshot del contratto esteso; nuovi cambiamenti
+richiedono nuove versioni, mai aggiornamenti degli hash pubblicati. `worldwide`
 espande gli ambiti supportati e conserva un avviso di revisione, non copertura mondiale.
 Non nascondere esiti inconcludenti, manuali o errori nel riepilogo.
 Il lock in `packages/rules/publications` vincola metadati, logica e contratti:
@@ -89,8 +95,42 @@ I budget DEFAULT_SCAN_LIMITS sono applicati per sessione. Quote globali e per or
 concorrenza tra worker e isolamento egress restano responsabilità infrastrutturali.
 Il codice non sostituisce firewall o isolamento di rete.
 
-Il collector non salva HTML, cookie, header grezzi o dettagli completi dei certificati.
+Il collector di trasporto non salva HTML, cookie, header grezzi o dettagli completi dei certificati.
 Conserva URL ridotti all'origine, presenza HSTS, stato, TLS, date e byte letti.
 Non loggare input, errori nativi, socket o request object. Usare errori pubblici
 a codice stabile: nessuna causa originale o stack. Anche i log infrastrutturali
 devono rispettare la minimizzazione. Non avviare scansioni da argomenti CLI.
+
+## Collector HTML statico
+
+Leggere le sezioni HTML di docs/security.md e docs/architecture.md. L'API Node-only
+`@site-compliance/scanner-core/html` non deve essere importata dal web. Usare una sola
+sessione di trasporto per tutta la raccolta; clock esplicito e nessuna rete fuori
+dal trasporto. `allowRedirect` può solo restringere, mai autorizzare una destinazione
+SSRF. `consumeDocument` è sincrona e riservata a codice attendibile: non conservare
+o loggare buffer, DOM, oggetti callback o URL di navigazione non redatti.
+
+Origine = destinazione finale della prima richiesta; pagine successive solo stessa
+origine, anche attraverso redirect. Massimo 10 pagine/50 richieste; una alla volta.
+Non seguire query, azioni, autenticazione, carrello, ricerca, download o action dei
+form note. Non eseguire JS/CSS/iframe, non scaricare sottorisorse, non inviare form.
+Usare parse5, non regex per HTML generale. Candidati IT/EN centralizzati: parole
+chiave non dimostrano correttezza documentale o obblighi. Nessuna nuova regola
+documentale senza revisione e versione propria; catalogo 1.0.0 e lock invariati.
+
+`html-static@1.0.0` specializza ObservedEvidence con payload scalari in shared/html.ts.
+Validare anche i riferimenti con htmlCollectionEvidenceSchema. Non aggiungere HTML,
+valori dei campi, token hidden o sorgenti inline alle prove. Conservare conteggi,
+troncamenti, limiti ed errori senza presentarli come copertura completa del sito.
+
+## Application layer e job
+
+Usare il subpath Node-only `scanner-core/application`, con repository, executor,
+ID, token di acquisizione e clock iniettati. I contratti additivi sono in
+shared/scan-lifecycle.ts: non riscrivere quelli storici vincolati ai cataloghi.
+Il repository è l'unico confine delle transizioni atomiche; niente aggiornamenti
+generici dello stato. Il token resta interno, le fasi sono monotone e completed
+richiede il salvataggio del report. Errori pubblici solo a codice e messaggio
+fisso: non loggare job completi o cause native. La memoria non offre durabilità
+o garanzie distribuite. Il worker run-once usa solo fixture, mai input CLI per
+scansioni arbitrarie; nessuna API pubblica o scansione reale abilitata.

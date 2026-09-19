@@ -64,11 +64,14 @@ AbortSignal interrompe DNS, TCP/TLS e lettura. Timer, listener, socket e agent s
 rilasciati anche in caso di errore. Nessun timer resta attivo tra le richieste.
 
 Le richieste impongono Accept-Encoding: identity. Qualsiasi altro Content-Encoding,
-inclusa una lista di encoding, è rifiutato: non esiste decompressione. Non viene
-accumulato il corpo né restituito un buffer. I byte si contano per chunk e il chunk
+inclusa una lista di encoding, è rifiutato: non esiste decompressione. Nel percorso
+predefinito il corpo viene scartato. L'opzione sincrona consumeDocument del collector
+HTML usa un buffer temporaneo entro il medesimo limite, mai nel risultato pubblico.
+I byte si contano per chunk e il chunk
 che fa superare il limite causa chiusura immediata. Il contatore può quindi eccedere
 la soglia di un chunk già consegnato da Node, senza conservarlo o continuare la lettura.
-Restano i piccoli buffer del parser/socket/OS, non un buffer applicativo del documento.
+Nel percorso predefinito restano solo i buffer del parser HTTP/socket/OS;
+la raccolta HTML opt-in aggiunge il buffer applicativo limitato descritto sotto.
 Anche Content-Length eccessivo su HEAD è rifiutato conservativamente.
 
 La configurazione WORKER_CONCURRENCY e SCAN_REQUESTS_PER_MINUTE non costituisce
@@ -78,7 +81,8 @@ Non ricreare sessioni per aggirare i budget.
 ## Minimizzazione, errori ed evidenze
 
 Allowlist conservabile: Strict-Transport-Security (solo presenza booleana) e
-Content-Length (numero validato). Content-Encoding e Location sono letti soltanto
+Content-Length (numero validato). Per consumeDocument, Content-Type viene ridotto
+a MIME/charset ammessi; tutti gli altri parametri sono scartati. Content-Encoding e Location sono letti soltanto
 per applicare la policy. Mai restituire header grezzi, Set-Cookie, Authorization,
 Proxy-Authorization, valori HSTS completi, statusMessage, corpo, socket o stream.
 
@@ -93,7 +97,7 @@ Nessuno stack o cause native attraversa il confine pubblico.
 Codici stabili: unsafe_url, method_not_allowed, unsafe_dns, dns_failed,
 unexpected_remote_address, timeout, cancelled, unsafe_redirect, redirect_limit,
 response_too_large, unsupported_content_encoding, tls_error, network_error,
-scan_limit_exceeded, concurrency_limit.
+scan_limit_exceeded, concurrency_limit, redirect_policy_blocked.
 
 Il collector salva fatti di trasporto, non valutazioni normative: URL richiesto e
 finale redatti, hop osservati, transizione HTTP→HTTPS, stato finale quando raggiunto,
@@ -117,7 +121,7 @@ abilitare il servizio sono necessari:
   nei log operativi; anche log esterni e APM devono rispettare la redazione.
 - Nessun altro canale di rete: future sottorisorse/browser, WebSocket, WebRTC,
   service worker, redirect client e download devono passare da una policy dedicata.
-  In questa fase non esiste browser né parsing HTML.
+  In questa fase esiste parsing HTML statico limitato, ma non un browser.
 - Coda, deduplicazione, retry controllati, leasing, backoff/Retry-After, rate
   limiting distribuito, controllo degli abusi e policy di conservazione dei dati.
 - Nessuna autenticazione, compilazione o invio di form; non sono consentiti header
@@ -140,6 +144,102 @@ Nessuna opzione pubblica allowPrivateNetwork, skipSsrfChecks o modalità di test
 Prima dell'uso in produzione serviranno verifiche in un ambiente isolato della
 configurazione effettiva di rete e TLS: i test simulati non provano il firewall.
 
+## Collector HTML: buffer, navigazione e minimizzazione
+
+`/html` è Node-only, vietato dal lint al web. Nessun fetch, resolver/socket proprio,
+browser, JS/CSS eseguito, preload/prefetch/preconnect attivato, iframe o risorsa
+secondaria scaricata. Lo stesso trasporto mantiene 10 pagine, 50 richieste totali,
+5 redirect per catena, 2 MiB per risposta, 10 MiB cumulativi, 10 secondi per hop,
+60 secondi per sessione e concorrenza uno. Non vengono aumentati i budget.
+
+consumeDocument è riservata a codice attendibile, sincrona e opzionale. Il trasporto
+alloca al massimo un buffer di 2 MiB per la risposta HTML finale, copia i chunk
+solo dopo il controllo dei budget, consegna una vista della parte letta e azzera
+il buffer in finally, anche per errori del consumatore. Redirect e contenuti non
+HTML non vengono bufferizzati. Le risposte incomplete non vengono consegnate al
+parser. Restano memoria del parser/DOM/stringhe e buffer OS/Node, da limitare anche
+infrastrutturalmente; le stringhe transitorie vengono rilasciate al garbage collector,
+non è garantita una cancellazione fisica immediata della memoria o dei crash dump.
+
+Origine di raccolta = origine finale della homepage. Le successive visite e ogni
+loro redirect devono restare su tale origine esatta. La callback allowRedirect
+non può disattivare URL validation, DNS validation o pinning. Il rifiuto avviene
+prima di contattare la destinazione esterna; conserva solo errore e progresso redatti.
+Gli URL esterni sono candidati osservati, mai fetch aggiuntivi. Scheme non HTTP(S),
+credenziali e porte non ammesse sono rifiutati anche nei riferimenti HTML.
+
+Query non seguite, neppure sull'input iniziale; autenticazione/logout/carrello/
+ricerca/azioni riconoscibili e download esclusi. Link interni ai form non seguiti;
+action note escluse anche se presenti in anchor separati o redirect. I controlli
+sui nomi degli endpoint sono prudenti ma non provano che ogni GET sia privo di
+effetti sul server: restano controllo abusi e policy operativa prima dell'apertura.
+
+Limiti per pagina, centralizzati in HTML_COLLECTION_LIMITS:
+
+| Elemento                        | Limite conservato                             |
+| ------------------------------- | --------------------------------------------- |
+| Titolo / anchor text / label    | 160 caratteri ciascuno                        |
+| Snippet                         | 200 caratteri                                 |
+| Link                            | 200, candidati prioritari prima degli altri   |
+| Form                            | 20                                            |
+| Campi                           | 50 non-hidden per form; hidden solo conteggio |
+| Risorse                         | 100                                           |
+| Indicatori aziendali            | 30                                            |
+| Link candidati vicini a un form | 20 riferimenti                                |
+| Coda                            | 500 URL pendenti                              |
+| Parser                          | 20.000 creazioni/inserimenti e profondità 256 |
+
+Testi ispezionati per snippet fino a circa 4 KiB prima di redazione/troncamento.
+Sono esclusi script/style/template/noscript, textarea/select/option e contenuti
+con hidden/aria-hidden dalle estrazioni testuali pertinenti; non viene calcolata
+la visibilità CSS. Titoli/etichette molto lunghi e limiti di quantità producono
+flag espliciti e stato partial. I totali sono osservati prima del limite di
+conservazione quando disponibili, non un conteggio del sito o di nodi mai analizzati.
+
+Gli URL HTML conservano origine e soli segmenti documentali/linguistici riconosciuti;
+gli altri segmenti diventano un prefisso redacted con hash, e qualsiasi query
+diventa ?redacted senza nomi/valori originali. Il trasporto storico mantiene la
+redazione più restrittiva alla sola origine. Email, sequenze numeriche, identificatori
+lunghi e pattern token/session/password sono redatti dai testi. Solo nomi generici
+di campo in allowlist; nessun value, checked, autofill o token hidden conservato.
+Gli indicatori aziendali conservano tipo, posizione e contesto sintetico mascherato,
+non partita IVA/CF/indirizzo. Un identificativo può appartenere a una persona fisica.
+
+Non esiste una garanzia automatica di anonimizzazione: nomi propri in testo,
+hostname e hash di dati a bassa entropia possono essere identificativi o correlabili.
+Servono revisione privacy, retention e accessi limitati. Non loggare HTML, DOM,
+job completi, argomenti di callback o URL reali della coda. Gli hash non certificano
+contenuti né permettono di ricostruirne una prova completa: nessun HTML persistito.
+
+Limiti di sessione, errori e cancellazione producono una pagina/summary strutturata
+partial/error, non un esito positivo. Nessun bypass di protezioni o login. La
+copertura globale del collector resta partial anche a coda esaurita.
+
 Riferimenti: [Node HTTP Agent](https://nodejs.org/docs/latest-v20.x/api/http.html#agentcreateconnectionoptions-callback),
 [Node TLS](https://nodejs.org/docs/latest-v20.x/api/tls.html),
 [OWASP SSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
+
+## Job applicativi ed errori pubblici
+
+La creazione del job convalida e canonicalizza l'input senza DNS o rete: non
+sostituisce i controlli del trasporto durante la connessione. Nessuna API o UI
+pubblica avvia job. L'executor del worker accetta soltanto la fixture locale
+prestabilita, senza fallback al trasporto reale.
+
+Gli errori applicativi espongono codice, messaggio fisso, fase e indicazione di
+ritentabilità futura (non un retry automatico). I problemi di validazione espongono
+soltanto nomi di campo consentiti, non input o messaggi Zod originali. Stack, cause,
+IP, dettagli TLS, header, token e HTML non entrano nell'errore pubblico. Le cause
+di ScanExecutionError rimangono interne e non vengono registrate automaticamente.
+
+La richiesta canonica e la chiave di idempotenza sono dati operativi, non log:
+URL e query possono ancora essere personali. Non serializzare job completi nei
+log. Prima di una futura API serviranno autorizzazione, DTO appropriati, retention
+e ambito utente per l'idempotenza, oggi globale nella singola istanza repository.
+
+Il token di acquisizione è interno e non compare nel job. La memoria impedisce
+doppie acquisizioni solo nella stessa istanza: non offre lease distribuiti,
+durabilità o recupero dopo crash. Se il repository non consente neppure di salvare
+il fallimento, il servizio restituisce un errore operativo senza dichiarare il job
+finalizzato. Isolamento egress, firewall e quote condivise restano necessari prima
+di abilitare scansioni reali; questo incremento non cambia policy o budget SSRF.

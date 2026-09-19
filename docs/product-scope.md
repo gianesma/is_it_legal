@@ -26,10 +26,12 @@ inconcludente, con rischio non determinato.
 ## Incluso nella base attuale
 
 Monorepo funzionante, homepage neutra, worker con fixture offline e uscita immediata,
-contratti validati, repository astratto, trasporto HTTP reale con pinning DNS/socket,
-collector di sole evidenze di trasporto, test offline, documentazione e CI.
-Il catalogo tecnico 1.0.0 valuta destinazione HTTPS, TLS verificato, downgrade nei
-redirect e presenza HSTS. Non contiene regole legali. Applicabilità e valutazioni
+contratti validati, application layer e repository in memoria, trasporto HTTP reale con pinning DNS/socket,
+collector di trasporto e HTML statico limitato, test offline, documentazione e CI.
+Il catalogo tecnico storico 1.0.0 valuta destinazione HTTPS, TLS verificato, downgrade nei
+redirect e presenza HSTS. Il catalogo 1.1.0 aggiunge reperibilità della candidata
+privacy e riferimento privacy sulla pagina di un possibile modulo di contatto,
+separatamente per UE27 e GB. Non certifica l'adeguatezza giuridica. Applicabilità e valutazioni
 sono pure, deterministiche e versionate; nessuna AI è usata durante le scansioni.
 
 Il matching distingue sede e mercati e supporta il gruppo UE27 e il paese GB.
@@ -39,7 +41,7 @@ mostra rischio tecnico massimo e conteggi, mai un punteggio di legalità.
 
 ## Escluso
 
-Crawling, scansioni avviabili dalla UI/CLI, deduzione automatica della legge applicabile, catalogo di
+Crawling completo, browser automation, scansioni avviabili dalla UI/CLI, deduzione automatica della legge applicabile, catalogo di
 leggi pronto all'uso, code e scheduler reali, schema/driver PostgreSQL,
 autenticazione, pagamenti, email, AI/API esterne, dashboard, deploy e branding.
 
@@ -49,6 +51,38 @@ Prima di attivare un servizio di scansione: verifica infrastrutturale del traspo
 protetto, isolamento egress, quote globali, policy di conservazione/redazione,
 applicabilità e prime regole revisionate. Fonti e date devono essere controllate
 prima di pubblicare regole; i test sintetici non costituiscono fonti normative.
-Cookie/banner, informative, moduli e dati aziendali restano rinviati perché mancano
-collector dedicati e prove affidabili. L'interpretazione normativa richiederà
+Cookie/banner dinamici, adeguatezza dei contenuti delle informative e dati aziendali
+restano rinviati: il collector HTML produce soltanto candidati e strutture statiche.
+Le due nuove condizioni documentali usano fonti ufficiali UE/ICO revisionate il
+2026-09-19, senza consultarle a runtime. Moduli ambigui, link esterni e dati
+incompleti richiedono revisione; nessun candidato osservato non equivale ad assenza
+dal sito. Informazione privacy, base giuridica e consenso sono concetti distinti.
+L'interpretazione normativa richiederà
 revisione umana qualificata; la presenza di HTTPS o HSTS non la sostituisce.
+
+## Perimetro della raccolta HTML
+
+Fino a 10 pagine e 50 richieste in una sessione protetta, stessa origine della
+homepage finale e nessuna risorsa secondaria scaricata. Dopo la homepage vengono
+prioritizzati candidati privacy, cookie, note legali, termini e contatti IT/EN.
+Link esterni sono registrati ma non visitati; query, azioni e percorsi di accesso
+sono esclusi. La selezione è deliberatamente incompleta e riproducibile.
+
+Si osservano metadati di pagina, link, form e associazioni checkbox/label,
+indicatori aziendali mascherati, riferimenti statici e hash di script inline.
+Nessun corpo persistito, esecuzione JS, invio di form, autenticazione o classificazione
+di tracker/finalità. Le evidenze non stabiliscono conformità, correttezza documentale
+o validità del consenso. L'MVP resta completamente senza AI a runtime.
+
+## Ciclo di vita asincrono locale
+
+Una richiesta canonica crea un job in coda, con catalogo fissato e idempotenza
+opzionale. Un worker acquisisce un job, avanza per fasi e salva un report oppure
+un errore pubblico sicuro. ID e tempo sono dipendenze esplicite. L'esecuzione
+dimostrativa usa le fixture offline esistenti e termina anche a coda vuota.
+
+Non esistono ancora API, scansioni pubbliche o persistenza: il repository perde
+i dati al termine del processo. L'atomicità riguarda soltanto la stessa istanza
+in memoria, senza lease, retry automatici o recupero da crash. Il passo successivo
+è un adapter PostgreSQL con transazioni e acquisizione distribuita, prima di
+collegare richieste web o scansioni reali.

@@ -1,6 +1,7 @@
 # Modello di conformità
 
-Gli schemi Zod di `packages/shared/src/domain.ts` sono la fonte dei tipi TypeScript.
+Gli schemi Zod di `packages/shared/src/domain.ts` e le specializzazioni in
+`packages/shared/src/html.ts` sono la fonte dei tipi TypeScript.
 Ogni dato ricevuto da API, collector o persistence dovrà essere validato al confine.
 
 | Contratto                   | Significato                                                                         |
@@ -58,7 +59,7 @@ Risoluzione in ordine: stato attivo, validità temporale, ambito globale o match
 geografico. Ogni decisione conserva ID/versione, stato, motivo stabile e spiegazione.
 Gli ambiti geografici dichiarano `operator`, `target_market` oppure `either`;
 la sede non viene confusa con i mercati. I test geografici usano regole sintetiche,
-non attivate nel catalogo.
+e le nuove regole documentali usano lo stesso resolver.
 
 Il registro 1.0.0 centralizza UE27 e GB, con gruppo `EU`; GB non è nel gruppo UE.
 Questo è supporto al matching, NON copertura delle leggi di quei paesi.
@@ -111,8 +112,8 @@ Riferimenti tecnici verificati: [RFC 9110](https://www.rfc-editor.org/rfc/rfc911
 (HTTPS, identità del server e redirect) e [RFC 6797](https://datatracker.ietf.org/doc/html/rfc6797)
 (HSTS). Non sono citazioni legislative e non rendono obbligatoria ogni raccomandazione.
 L'eventuale rilevanza di conformità richiede analisi separata: l'obbligo legale non
-è determinato. Nessuna regola su cookie, banner, informative, moduli o dati aziendali
-è attiva, perché mancano evidenze e verifiche dedicate.
+è determinato. Questa release storica non contiene regole documentali; le prime
+due condizioni documentali sono aggiunte dal catalogo 1.1.0 descritto sotto.
 
 Sono accettate solo osservazioni automatiche `http-transport@1.0.0`, con origine
 richiesta corrispondente al job e catena coerente. Più osservazioni richiedono selezione
@@ -137,12 +138,12 @@ Il catalogo iniziale è fissato dal manifest `packages/rules/publications/1.0.0.
 un test verifica SHA-256 dei sorgenti con newline normalizzate, includendo metadati,
 valutatori, resolver, orchestrazione e contratti condivisi rilevanti. Cambiare anche
 solo la semantica di una versione pubblicata deve fallire questo controllo.
-Questo incremento crea la prima pubblicazione, non modifica versioni precedenti.
+Il quarto incremento conserva questa prima pubblicazione senza modificarne il lock.
 Dopo la pubblicazione non aggiornare il vecchio hash per accomodare cambiamenti:
 creare nuove versioni di regola/catalogo/engine o registro dove pertinenti, conservare
 implementazioni e manifest precedenti in snapshot versionati e aggiungere i relativi
 test di replay. Il repository Git e la revisione proteggono la storia; l'hash non è
-una firma contro modifiche intenzionali al lock. Oggi è disponibile una sola release.
+una firma contro modifiche intenzionali al lock. Sono disponibili cataloghi 1.0.0 e 1.1.0.
 
 A parità di job, evidenze, catalogo e timestamp il risultato è identico e ordinato
 per ID, indipendentemente dall'ordine del catalogo in input. Non sono interrogati
@@ -159,3 +160,217 @@ massimo osservato (null se non determinato), `hasUndetermined` e `requiresHumanR
 Non è un punteggio. Anche con massimo `none_detected`, inconcludenza/errori/manuali
 e avvisi geografici restano visibili. Le limitazioni generali dell'audit restano
 sempre nel report, anche se non ci sono esiti non determinabili.
+
+## Evidenze HTML statiche 1.0.0
+
+### Selezione documentale multipagina
+
+`buildSiteEvidenceIndex(evidence)`, esportata da `@site-compliance/scanner-core/html`,
+organizza esclusivamente categorie già assegnate dal collector: privacy, cookie,
+legal, terms e contact. È pura: nessuna rete, nuovo parsing, clock o classificazione.
+La selezione non effettua valutazioni; il catalogo 1.1.0 ne usa il risultato una sola
+volta per scansione. I contratti dell'indice sono condivisi, senza duplicazioni.
+
+Priorità: candidato interno con pagina analizzata (complete prima di partial),
+link interno non analizzato, link esterno. Pareggi per URL normalizzato/sanificato
+e ID dell'evidenza. URL identici vengono riuniti, conservando tutti i riferimenti
+ai link, pagine sorgenti, pagine raccolte e trasporti disponibili; tutti gli altri
+candidati restano in alternatives. Non si deduce equivalenza fra URL diversi o
+slash finali diversi. La redazione esistente viene riapplicata all'URL in uscita.
+Le query redatte non permettono identità certa: riferimenti distinti restano separati
+e non vengono associati automaticamente a contenuti raccolti.
+
+`observed` indica almeno una pagina interna analizzata; `referenced_only` indica
+candidati senza tale prova; `not_observed` indica assenza di candidati validi negli
+input, non assenza del documento dal sito né violazione. `contentCollected` distingue
+anche corpi raccolti ma non analizzabili. Una pagina promossa richiede fonte, prova
+di trasporto, origine coerente, hash/byte del corpo e stato di analisi compatibile.
+Missing reference e limiti restano nei motivi, senza inventare ID mancanti.
+Input invalidi e ID duplicati sono ignorati con conteggio e limitazioni; mescolare
+scansioni differenti è rifiutato. Nessun testo viene rianalizzato per riclassificare
+candidati. Preferito significa soltanto migliore prova tecnica disponibile, senza
+punteggi, confidenza aggiunta o giudizi legali.
+
+`html-static@1.0.0` usa lo stesso ObservedEvidence, senza modificare lo schema
+pubblicato né le regole. `data.recordType` discrimina payload scalari validati da
+htmlEvidenceSchema. I report precedenti rimangono leggibili; il catalogo tecnico
+resta disponibile come 1.0.0, con i medesimi significati. Il catalogo 1.1.0 aggiunge
+soltanto le baseline documentali descritte sotto, senza cambiare il collector.
+
+| Record            | Contenuto osservato                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| page              | URL richiesto/finale redatti, origine, stato HTTP, MIME/charset, byte, hash del corpo, titolo, lingua, errori e conteggi                         |
+| link              | Pagina sorgente, URL sanificato, interno/esterno, testo/rel filtrati, eventuale categoria e termini corrispondenti, esclusione dalla navigazione |
+| form              | Metodo dichiarato o default GET, action solo osservata, conteggi campi, password/file/hidden, snippet e link informativi vicini                  |
+| field             | Tipo, nome generico ammesso, required, checkbox e associazione label esplicita/wrapping/ambigua/assente                                          |
+| company_indicator | Indicatore esplicito IT/EN, posizione logica header/footer/main/body e valore non raccolto con contesto mascherato                               |
+| resource          | Elemento script/iframe/img/link/source/video/audio, host e relazione; inline solo presenza, byte e hash                                          |
+| scan              | Origine finale, pagine tentate/osservate, coda residua, troncamento e stato del percorso limitato                                                |
+
+Ogni record eredita timestamp del clock iniettato, scanJobId, ID stabile e versione
+del collector. Le pagine referenziano l'evidenza `http-transport@1.0.0` prodotta
+nella stessa richiesta; link/form/risorse referenziano la pagina, campi il form.
+`htmlCollectionEvidenceSchema` verifica questi riferimenti e i duplicati prima
+del ritorno. La validazione dei vecchi report non viene retroattivamente modificata;
+chi persisterà nuove raccolte dovrà applicare anche lo schema specializzato.
+
+Gli stati di pagina sono distinti dagli esiti delle regole:
+
+- complete: elaborazione statica prevista terminata senza limiti o errori rilevati;
+- partial: HTML recuperato, limiti di parser/estrazione o altra limitazione esplicita;
+- not_analyzable: MIME/charset non supportato, documento vuoto, status non 2xx,
+  input di navigazione escluso o byte incoerenti;
+- error: trasporto interrotto/rifiutato; hash e URL finale non vengono inventati.
+
+Gli errori di dimensione prima del parsing hanno stato error; l'incoerenza del corpo
+o il limite rilevati nel parser hanno stato partial. Ogni caso conserva un reason
+stabile. Il summary può essere complete solo rispetto alla coda limitata e alla
+policy adottata: la copertura generale EvidenceCollector rimane sempre partial.
+
+"Documento candidato" significa corrispondenza deterministica di parole intere
+italiane/inglesi nel testo dell'anchor o nel percorso URL: privacy, cookie, legal,
+terms, contact. I termini corrispondenti sono conservati; query e contenuto semantico
+non vengono usati per classificare. Un candidato esterno non viene letto; un
+candidato interno non è necessariamente un'informativa né un documento corretto.
+Questa euristica può avere falsi positivi/negativi, non è una valutazione normativa.
+
+Gli indicatori societari sono corrispondenze testuali, non dati verificati né prove
+di obbligatorietà. I conteggi si riferiscono alle coppie indicatore/nodo testuale
+osservate, non a identificativi distinti. Checkbox/label mostrano associazioni DOM,
+non consenso valido; più label o ID duplicati sono ambigui. I valori dei campi,
+autofill e hidden non vengono salvati. Inline script: hash del testo del nodo dopo
+normalizzazione del parser, codificato UTF-8, non necessariamente degli stessi byte
+originali CRLF. L'hash del corpo pagina riguarda invece i byte HTTP completi letti.
+
+Non sono osservabili con questo collector DOM creato da JS, comportamento del
+consenso, richieste runtime, cookie effettivamente impostati, visibilità CSS,
+completezza/correttezza delle informative, identità societaria verificata o effetti
+dell'invio di un form. Non si analizzano CSS, srcset o contenuto di iframe esterni.
+Per limiti puntuali e redazione consultare [security.md](security.md).
+
+## Catalogo 1.1.0: reperibilità privacy, non adeguatezza giuridica
+
+Quattro regole attive, tutte alla versione 1.0.0 e valide per scansioni dal
+2026-09-19: `document.eu.privacy-discovery`, `document.gb.privacy-discovery`,
+`document.eu.contact-privacy-access`, `document.gb.contact-privacy-access`.
+La categoria `documentary_baseline` distingue questi controlli dalle quattro
+baseline di trasporto, riutilizzate senza modifiche. Non esistono regole future
+fittiziamente attive: cookie/banner, completezza delle informative e altri documenti
+restano fuori dal catalogo.
+
+UE27 e GB producono valutazioni distinte. Sede **oppure** mercato dichiarato devono
+corrispondere al gruppo EU o al paese GB. `worldwide` espande solo questi ambiti;
+ordinamenti non supportati restano irrisolti/manuali, mai applicati implicitamente.
+Il matching geografico è una selezione di controlli, non una decisione sulla legge
+applicabile al trattamento concreto.
+
+Fonti ufficiali, consultate in fase di sviluppo e revisionate il **2026-09-19**:
+
+- [Regolamento (UE) 2016/679, articoli 12 e 13](https://eur-lex.europa.eu/eli/reg/2016/679/oj):
+  trasparenza, accessibilità dell'informazione e informazioni alla raccolta.
+  Classificazione `regulation`; nessuna verifica integrale degli articoli.
+- [ICO, Right to be informed](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/individual-rights/individual-rights/right-to-be-informed/):
+  informazione sul trattamento e sulla raccolta. Classificazione `regulator_guidance`.
+  La pagina avverte che è in revisione dopo il Data (Use and Access) Act:
+  la data di revisione del catalogo non garantisce aggiornamento permanente.
+
+Titolo, URL, riferimento, `kind`, `retrievedAt` e `reviewedOn` sono metadati del
+catalogo. Non vengono scaricati a runtime. La fonte UE non è usata per GB.
+
+| Evidenza privacy                                                               | Esito documentale                                                             |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| Candidato interno analizzato completamente, con riferimenti coerenti           | `no_concern_observed`, solo reperibilità tecnica; contenuto non verificato    |
+| Solo link interno o esterno                                                    | `manual_review_required`, riferimento conservato                              |
+| Contenuto parziale/non analizzabile                                            | `inconclusive`                                                                |
+| Nessun candidato, riepilogo della raccolta limitata completo e pagine complete | `potential_concern`, rischio low/confidenza low, solo nelle pagine analizzate |
+| Nessun candidato, raccolta mancante/parziale/troncata o budget esaurito        | `inconclusive`, rischio null                                                  |
+| Errore tecnico che impedisce la raccolta necessaria                            | `technical_error`, rischio null                                               |
+
+La completezza richiede summary coerente, nessuna coda residua o troncamento,
+conteggi dei record coerenti, pagine analizzate e prove di trasporto. Non si deduce
+completezza dal solo stato del job: il collector mantiene copertura globale parziale
+anche quando ha completato la propria coda limitata. `not_observed` significa solo
+che il candidato non compare negli input; non prova assenza sul sito.
+
+Per i moduli l'euristica richiede **sia** un campo identificativo (email, tel o
+nome generico di campo testuale ammesso) **sia** textarea/campo message. Login con
+password e ricerca sono esclusi; soli campi tecnici non attivano il controllo;
+moduli ambigui richiedono revisione. Pagina, snippet, label o campi incompleti
+producono inconcludenza. Nessun testo libero viene classificato semanticamente.
+
+Si usano i link privacy presenti nell'indice e nella **stessa pagina** del modulo,
+anche se non sono il candidato preferito globale. Non si inventa l'associazione
+funzionale al form: la presenza sulla pagina è un segnale limitato. Link esterni
+richiedono revisione; link interni possono soddisfare la sola presenza del riferimento,
+anche se la regola separata di reperibilità richiede ancora verifica del documento.
+Assenza di riferimento in una pagina completa è solo un possibile problema.
+Checkbox, preselezione e consenso non sono valutati; il collector non conserva
+`checked`. Non si assume che ogni form richieda consenso: informazione e base
+giuridica sono distinte.
+
+Con più moduli, errori/inconcludenze/manuali prevalgono su un risultato positivo;
+la motivazione conserva conteggi per ogni esito. Tutti i riferimenti usati e le
+alternative privacy restano referenziati nelle evidenze del report. Esito, rischio
+e confidenza sono separati: anche il riscontro tecnico positivo richiede revisione
+umana, senza affermare validità del documento. Il riepilogo non è un punteggio legale.
+
+Cookie policy e banner non sono valutabili staticamente: mancano storage/cookie
+effettivi, finalità, attivazione prima/dopo scelta, necessità, equivalenza del rifiuto
+e registrazione CMP. Le categorie cookie già raccolte rimangono soltanto evidenze.
+Nessuna AI, rete, clock implicito o nuova dipendenza è usata dalle valutazioni.
+
+### Pubblicazioni e replay
+
+Il manifest 1.0.0 e il suo SHA-256 restano immutati. L'unico suo sorgente esteso,
+`shared/domain.ts`, è conservato byte per byte (newline LF) in
+`publications/1.0.0/domain.ts.snapshot`; il test storico risolve quel percorso
+allo snapshot. Gli altri sorgenti storici restano in posizione e immutati.
+L'estensione del contratto ammette categoria documentale e fonti classificate;
+la lettura dei report 1.0.0/1.1.0 resta compatibile. Nessun significato delle
+quattro regole di trasporto è cambiato.
+
+`publications/1.1.0.json` vincola anche nuove regole, schemi HTML/indice, selezione
+e orchestrazione. I test confrontano le baseline nei due percorsi e verificano
+entrambi i lock, inclusa una mutazione sintetica del contenuto. Il motore generico
+e il registro restano 1.0.0, invariati; catalogo 1.1.0 non significa schema report 1.2.
+`evaluateCatalog` conserva il default tecnico storico;
+`evaluateScanEvidence` usa 1.1.0 per default e accetta `catalogVersion: "1.0.0"`
+per replay esplicito. Non aggiornare hash pubblicati per accomodare cambiamenti futuri.
+
+### Corpus offline documentale
+
+`packages/scanner-core/src/html/fixtures/document-corpus.ts` contiene esattamente
+sei scenari HTML sintetici su domini `.example`, con ID, sede/mercati, pagine,
+completezza attesa, esiti tipizzati e motivazione. `document-corpus.test.ts`
+li esegue parametricamente tramite collector reale, indice, rules engine e report
+1.1.0. L'adapter in memoria `fixtures/offline-collection.ts` è condiviso con i test
+documentali precedenti: nessun fallback di rete, browser o invio di form.
+
+| Scenario                  | Risultato osservato e atteso                                                                    |
+| ------------------------- | ----------------------------------------------------------------------------------------------- |
+| Privacy chiara            | Candidato interno analizzato, reperibilità tecnica positiva                                     |
+| Etichetta alternativa     | Pagina raccolta, ma nessun candidato riconosciuto; possibile problema prudente                  |
+| Informativa esterna       | Solo riferimento, revisione manuale, destinazione non visitata                                  |
+| Informativa non osservata | Possibile problema limitato alle pagine analizzate                                              |
+| Modulo di contatto        | Nome/email/messaggio e riferimento sulla stessa pagina osservati; nessuna deduzione di consenso |
+| Falso contatto            | Form di ricerca escluso dal controllo di contatto                                               |
+
+Il caso “Protezione dei dati” con percorso `/protezione-dei-dati` documenta un
+**falso negativo di riconoscimento**: né etichetta né percorso corrispondono agli
+indicatori attuali, anche se la pagina è stata analizzata. Ne deriva una possibile
+segnalazione di reperibilità non rappresentativa del documento presente nella
+fixture. Non è stato corretto ampliando l'euristica sulla base di un solo esempio;
+il contenuto semantico non viene interpretato. Gli altri cinque casi soddisfano
+le aspettative tecniche, senza provare assenza generale di falsi positivi/negativi.
+
+Il corpus controlla esiti, ambito UE/GB, riferimenti, linguaggio prudente, esclusione
+delle regole non pertinenti e determinismo invertendo l'ordine delle pagine fornite.
+“Complete” riguarda la coda limitata: la copertura complessiva resta “partial”.
+Non misura precisione statistica, adeguatezza giuridica, visibilità CSS, comportamento
+dinamico, consenso o sicurezza del trasporto nativo (coperta da altri test).
+
+Per aggiungere in futuro una fixture, inserire un nuovo `DocumentaryScenario` con
+HTML leggibile, aspettative e limite/motivazione espliciti; aggiornare l'inventario
+del test e questa tabella. Riutilizzare l'adapter, senza simulare valutazioni o
+toccare euristiche/catalog lock per accomodare un risultato inatteso. Il test
+parametrico applica automaticamente i controlli comuni; nessuno snapshot del report.

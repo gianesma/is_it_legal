@@ -1,0 +1,24 @@
+{
+  "catalogVersion": "1.1.0",
+  "engineVersion": "1.0.0",
+  "registryVersion": "1.0.0",
+  "sha256": "f5cf2cf2fef08604a42d05b7c9f01f5b7dff8fe31bbb543d2526abbf123b8015",
+  "files": [
+    "packages/shared/src/domain.ts",
+    "packages/shared/src/url.ts",
+    "packages/shared/src/html.ts",
+    "packages/shared/src/site-evidence-index.ts",
+    "packages/rules/src/index.ts",
+    "packages/rules/src/catalog.ts",
+    "packages/rules/src/applicability.ts",
+    "packages/rules/src/technical.ts",
+    "packages/rules/src/engine.ts",
+    "packages/rules/src/immutable.ts",
+    "packages/rules/src/documents.ts",
+    "packages/rules/src/document-evaluation.ts",
+    "packages/scanner-core/src/index.ts",
+    "packages/scanner-core/src/html/evidence-index.ts",
+    "packages/scanner-core/src/html/policy.ts",
+    "packages/scanner-core/src/transport/contracts.ts"
+  ]
+}

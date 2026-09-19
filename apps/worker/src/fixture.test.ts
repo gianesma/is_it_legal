@@ -1,8 +1,31 @@
 import { describe, expect, it } from "vitest";
 import { scanReportSchema } from "@site-compliance/shared";
 import { evaluateLocalFixture } from "./fixture.js";
+import { collectLocalHtmlFixture, evaluateLocalHtmlFixture } from "./html-fixture.js";
 
 describe("offline worker integration", () => {
+  it("evaluates four separate EU/GB documentary baselines through the offline HTML flow", async () => {
+    const report = await evaluateLocalHtmlFixture();
+    expect(scanReportSchema.parse(report)).toEqual(report);
+    expect(report.evaluationRun?.catalogVersion).toBe("1.1.0");
+    const documents = report.evaluations.filter((item) => item.ruleId.startsWith("document."));
+    expect(documents).toHaveLength(4);
+    expect(
+      documents.every((item) => item.outcome === "no_concern_observed" && item.requiresHumanReview),
+    ).toBe(true);
+    expect(await evaluateLocalHtmlFixture()).toEqual(report);
+  });
+  it("runs the static HTML collector on fixed local responses and exits without networking", async () => {
+    const result = await collectLocalHtmlFixture();
+    expect(await collectLocalHtmlFixture()).toEqual(result);
+    expect(result.evidence.find((item) => item.data.recordType === "scan")?.data).toMatchObject({
+      pagesAttempted: 2,
+      status: "complete",
+    });
+    expect(result.evidence.some((item) => item.data.recordType === "form")).toBe(true);
+    expect(result.evidence.some((item) => item.data.candidate === "privacy")).toBe(true);
+    expect(JSON.stringify(result)).not.toContain("<!doctype");
+  });
   it("assembles a deterministic versioned report through scanner-core", () => {
     const report = evaluateLocalFixture();
     expect(scanReportSchema.parse(report)).toEqual(report);

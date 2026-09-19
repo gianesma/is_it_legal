@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { createHash } from "node:crypto";
 import { isPublicIp, parsePublicHttpUrl } from "@site-compliance/shared";
 import { DEFAULT_SCAN_LIMITS as limits } from "../security.js";
 import { SecureHttpUrl, SecureTransportError, redactTransportUrl } from "./contracts.js";
@@ -11,6 +12,7 @@ import type {
 } from "./contracts.js";
 import { assertRemoteAddress, checkAborted, withDeadline } from "./control.js";
 import type { NetworkIo } from "./ports.js";
+import { documentType } from "./document.js";
 
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 
@@ -32,7 +34,18 @@ export function createTransport(io: NetworkIo): SecureHttpTransport {
   let totalBytes = 0;
   return {
     async request(input: SecureHttpRequest): Promise<SecureHttpResponse> {
-      const { url: initialUrl, method, signal: callerSignal } = input;
+      const {
+        url: initialUrl,
+        method,
+        signal: callerSignal,
+        allowRedirect,
+        consumeDocument,
+      } = input;
+      if (
+        (allowRedirect !== undefined && typeof allowRedirect !== "function") ||
+        (consumeDocument !== undefined && typeof consumeDocument !== "function")
+      )
+        throw new SecureTransportError("network_error");
       if (!(initialUrl instanceof SecureHttpUrl)) throw new SecureTransportError("unsafe_url");
       if (method !== "GET" && method !== "HEAD")
         throw new SecureTransportError("method_not_allowed");
@@ -66,6 +79,7 @@ export function createTransport(io: NetworkIo): SecureHttpTransport {
           if (requests >= limits.maxRequests) throw new SecureTransportError("scan_limit_exceeded");
           seen.add(current);
           requests++;
+          const hopDeadline = Math.min(deadline, Date.now() + limits.requestTimeoutMs);
           const next = await withDeadline(
             callerSignal,
             Math.min(limits.requestTimeoutMs, deadline - Date.now()),
@@ -93,6 +107,7 @@ export function createTransport(io: NetworkIo): SecureHttpTransport {
               const selected = addresses[0];
               if (!selected) throw new SecureTransportError("unsafe_dns");
               const connection = await io.connect(url, selected, signal);
+              let bodyBuffer: Buffer | undefined;
               const abortConnection = () => connection.close();
               signal.addEventListener("abort", abortConnection, { once: true });
               try {
@@ -136,7 +151,15 @@ export function createTransport(io: NetworkIo): SecureHttpTransport {
                 const encoding = singleHeader(response.headers, "content-encoding");
                 if (encoding !== undefined && encoding.trim().toLowerCase() !== "identity")
                   throw new SecureTransportError("unsupported_content_encoding");
-                // No body buffer is retained or returned. Overflow destroys the connection in finally.
+                const final = !redirectStatuses.has(response.statusCode);
+                const media =
+                  consumeDocument && final
+                    ? documentType(singleHeader(response.headers, "content-type"))
+                    : undefined;
+                const hash = consumeDocument && final ? createHash("sha256") : undefined;
+                if (media?.contentType === "text/html" && method === "GET")
+                  bodyBuffer = Buffer.alloc(limits.maxResponseBytes);
+                // Optional bounded buffer only for a trusted HTML consumer. Check before copying each chunk.
                 for await (const chunk of response.body) {
                   checkAborted(signal);
                   hop.bytesRead += chunk.byteLength;
@@ -147,10 +170,29 @@ export function createTransport(io: NetworkIo): SecureHttpTransport {
                     totalBytes > limits.maxTotalResponseBytes
                   )
                     throw new SecureTransportError("response_too_large");
+                  hash?.update(chunk);
+                  bodyBuffer?.set(chunk, hop.bytesRead - chunk.byteLength);
                 }
                 checkAborted(signal);
                 hop.complete = true;
-                if (!redirectStatuses.has(response.statusCode)) return undefined;
+                if (final) {
+                  if (consumeDocument && media && hash) {
+                    if (
+                      consumeDocument({
+                        finalUrl: SecureHttpUrl.parse(url.href),
+                        statusCode: response.statusCode,
+                        ...media,
+                        bytesRead: hop.bytesRead,
+                        bodySha256: hash.digest("hex"),
+                        body: bodyBuffer?.subarray(0, hop.bytesRead) ?? null,
+                      }) !== undefined
+                    )
+                      throw new SecureTransportError("network_error");
+                    checkAborted(signal);
+                    if (Date.now() >= hopDeadline) throw new SecureTransportError("timeout");
+                  }
+                  return undefined;
+                }
                 const location = singleHeader(response.headers, "location");
                 if (
                   !location ||
@@ -167,8 +209,11 @@ export function createTransport(io: NetworkIo): SecureHttpTransport {
                   throw new SecureTransportError("unsafe_redirect");
                 }
                 hop.redirectTo = redactTransportUrl(target);
+                if (allowRedirect && allowRedirect(SecureHttpUrl.parse(target)) !== true)
+                  throw new SecureTransportError("redirect_policy_blocked");
                 return target;
               } finally {
+                bodyBuffer?.fill(0);
                 signal.removeEventListener("abort", abortConnection);
                 connection.close();
               }

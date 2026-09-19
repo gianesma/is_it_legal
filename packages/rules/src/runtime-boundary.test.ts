@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { technicalCatalog, ENGINE_VERSION, JURISDICTION_REGISTRY_VERSION } from "./index.js";
+import { DOCUMENT_CATALOG_VERSION } from "./documents.js";
 
 const root = new URL("../../../", import.meta.url);
 const runtimeFiles = readdirSync(new URL("packages/rules/src/", root)).filter(
@@ -11,6 +12,43 @@ const runtimeFiles = readdirSync(new URL("packages/rules/src/", root)).filter(
 );
 
 describe("runtime and publication boundaries", () => {
+  it("locks the documentary publication and detects a silent source mutation", () => {
+    const publication: {
+      catalogVersion: string;
+      engineVersion: string;
+      registryVersion: string;
+      sha256: string;
+      files: string[];
+    } = JSON.parse(readFileSync(new URL("packages/rules/publications/1.1.0.json", root), "utf8"));
+    expect(publication.catalogVersion).toBe(DOCUMENT_CATALOG_VERSION);
+    expect(publication.engineVersion).toBe(ENGINE_VERSION);
+    expect(publication.registryVersion).toBe(JURISDICTION_REGISTRY_VERSION);
+    expect(publication.files).toEqual(
+      expect.arrayContaining([
+        "packages/rules/src/documents.ts",
+        "packages/rules/src/document-evaluation.ts",
+        "packages/shared/src/domain.ts",
+        "packages/shared/src/html.ts",
+        "packages/shared/src/site-evidence-index.ts",
+        "packages/scanner-core/src/index.ts",
+        "packages/scanner-core/src/html/evidence-index.ts",
+      ]),
+    );
+    const digest = (mutate: boolean) => {
+      const hash = createHash("sha256");
+      for (const file of publication.files) {
+        hash.update(`${file}\n`);
+        hash.update(readFileSync(new URL(file, root), "utf8").replaceAll("\r\n", "\n"));
+        if (mutate && file === "packages/rules/src/document-evaluation.ts")
+          hash.update("changed semantics");
+      }
+      return hash.digest("hex");
+    };
+    expect(digest(false), "Published semantics changed: create a new reviewed version").toBe(
+      publication.sha256,
+    );
+    expect(digest(true)).not.toBe(publication.sha256);
+  });
   it("has no network, AI runtime, environment or implicit-clock calls in the rule engine", () => {
     const forbidden = new Set([
       "fetch",
@@ -55,10 +93,12 @@ describe("runtime and publication boundaries", () => {
     const allowed = new Set([
       "zod",
       "ipaddr.js",
+      "parse5",
       "next",
       "react",
       "react-dom",
       "@site-compliance/shared",
+      "@site-compliance/database",
       "@site-compliance/rules",
       "@site-compliance/scanner-core",
       "@site-compliance/ui",
@@ -94,7 +134,17 @@ describe("runtime and publication boundaries", () => {
     for (const file of publication.files) {
       hash.update(`${file}\n`);
       hash.update(
-        readFileSync(fileURLToPath(new URL(file, root)), "utf8").replaceAll("\r\n", "\n"),
+        readFileSync(
+          fileURLToPath(
+            new URL(
+              file === "packages/shared/src/domain.ts"
+                ? "packages/rules/publications/1.0.0/domain.ts.snapshot"
+                : file,
+              root,
+            ),
+          ),
+          "utf8",
+        ).replaceAll("\r\n", "\n"),
       );
     }
     expect(

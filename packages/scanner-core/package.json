@@ -4,6 +4,13 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./application": {
+      "browser": null,
+      "node": {
+        "types": "./dist/application/index.d.ts",
+        "import": "./dist/application/index.js"
+      }
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -13,6 +20,13 @@
       "node": {
         "types": "./dist/transport/index.d.ts",
         "import": "./dist/transport/index.js"
+      }
+    },
+    "./html": {
+      "browser": null,
+      "node": {
+        "types": "./dist/html/index.d.ts",
+        "import": "./dist/html/index.js"
       }
     }
   },
@@ -25,7 +39,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@site-compliance/database": "workspace:*",
     "@site-compliance/shared": "workspace:*",
-    "@site-compliance/rules": "workspace:*"
+    "@site-compliance/rules": "workspace:*",
+    "parse5": "8.0.1"
   }
 }

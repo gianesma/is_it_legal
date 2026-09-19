@@ -1,15 +1,44 @@
-import type { ScanJob, ScanReport } from "@site-compliance/shared";
+import type {
+  ManagedScanJob,
+  ScanReport,
+  PublicScanError,
+  RunningScanPhase,
+} from "@site-compliance/shared";
 export { parseDatabaseEnv } from "@site-compliance/shared";
 
 export const PLANNED_DATABASE = "postgresql" as const;
 
-/** Persistence port. No adapter or connection is created in this phase. */
+export type CreateJobResult =
+  { status: "created" | "existing"; job: ManagedScanJob } | { status: "conflict" };
+export interface ScanClaim {
+  job: ManagedScanJob;
+  token: string;
+}
+
+/** Single scheduling port. A future SQL implementation must preserve these atomic operations. */
 export interface ScanRepository {
-  createJob(job: ScanJob): Promise<void>;
-  findJob(id: string): Promise<ScanJob | null>;
-  /** Must atomically reject concurrent changes (optimistic locking). */
-  updateJob(job: ScanJob, expectedStatus: ScanJob["status"]): Promise<boolean>;
-  /** Must atomically store the terminal job plus immutable report. */
-  completeJob(report: ScanReport, expectedStatus: ScanJob["status"]): Promise<boolean>;
+  createJob(job: ManagedScanJob): Promise<CreateJobResult>;
+  findJob(id: string): Promise<ManagedScanJob | null>;
+  findByIdempotencyKey(key: string): Promise<ManagedScanJob | null>;
+  claimNext(claimedAt: string, token: string): Promise<ScanClaim | null>;
+  updatePhase(
+    id: string,
+    token: string,
+    phase: RunningScanPhase,
+    updatedAt: string,
+  ): Promise<ManagedScanJob>;
+  completeJob(
+    id: string,
+    token: string,
+    report: ScanReport,
+    updatedAt: string,
+  ): Promise<ManagedScanJob>;
+  failJob(
+    id: string,
+    token: string,
+    error: PublicScanError,
+    updatedAt: string,
+  ): Promise<ManagedScanJob>;
   findReport(jobId: string): Promise<ScanReport | null>;
 }
+export { createMemoryScanRepository } from "./memory.js";

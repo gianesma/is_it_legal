@@ -1,6 +1,9 @@
 export * from "./domain.js";
 export * from "./url.js";
 export * from "./env.js";
+export * from "./html.js";
+export * from "./site-evidence-index.js";
+export * from "./scan-lifecycle.js";
 
 export const PRODUCT_NAME = "site-compliance-scanner";
 export const AUDIT_DISCLAIMER =

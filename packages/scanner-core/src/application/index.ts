@@ -1,0 +1,240 @@
+import {
+  managedScanJobSchema,
+  scanSubmissionSchema,
+  opaqueJobIdSchema,
+  publicScanError,
+  deriveScanTerminalStatus,
+  scanReportSchema,
+} from "@site-compliance/shared";
+import type {
+  ManagedScanJob,
+  ScanRequest,
+  ScanReport,
+  RunningScanPhase,
+  PublicScanError,
+  PublicScanErrorCode,
+  ScanPhase,
+} from "@site-compliance/shared";
+import type { ScanRepository, ScanClaim } from "@site-compliance/database";
+import { SecureTransportError } from "../transport/contracts.js";
+import type { SecureTransportErrorCode } from "../transport/contracts.js";
+
+export interface ScanExecutor {
+  /** Trusted adapter; must await phase notifications. No executor is supplied by default. */
+  execute(
+    request: ScanRequest,
+    context: {
+      jobId: string;
+      createdAt: string;
+      startedAt: string;
+      catalogVersion: ManagedScanJob["catalogVersion"];
+      onPhase(phase: "collecting_evidence" | "evaluating"): Promise<void>;
+    },
+  ): Promise<ScanReport>;
+}
+/** Internal only: a cause can retain diagnostics, but never crosses the application boundary. */
+export class ScanExecutionError extends Error {
+  constructor(
+    readonly code: PublicScanErrorCode,
+    cause?: unknown,
+  ) {
+    super("Scan execution failed", { cause });
+  }
+}
+const transportCodes: Record<SecureTransportErrorCode, PublicScanErrorCode> = {
+  unsafe_url: "destination_blocked",
+  unsafe_dns: "destination_blocked",
+  unexpected_remote_address: "destination_blocked",
+  unsafe_redirect: "destination_blocked",
+  redirect_policy_blocked: "destination_blocked",
+  dns_failed: "connection_failed",
+  network_error: "connection_failed",
+  tls_error: "connection_failed",
+  timeout: "timeout",
+  response_too_large: "scan_limit",
+  scan_limit_exceeded: "scan_limit",
+  redirect_limit: "scan_limit",
+  concurrency_limit: "scan_limit",
+  cancelled: "internal_error",
+  method_not_allowed: "internal_error",
+  unsupported_content_encoding: "connection_failed",
+};
+export function sanitizeScanFailure(error: unknown, phase: ScanPhase): PublicScanError {
+  const code =
+    error instanceof SecureTransportError
+      ? transportCodes[error.code]
+      : error instanceof ScanExecutionError
+        ? error.code
+        : "internal_error";
+  try {
+    return publicScanError(code, phase);
+  } catch {
+    return publicScanError("internal_error", phase);
+  }
+}
+export type ValidationField =
+  | "url"
+  | "operatorCountry"
+  | "targetMarkets"
+  | "siteContext"
+  | "catalogVersion"
+  | "idempotencyKey"
+  | "id";
+export type ApplicationResult<T> =
+  { ok: true; value: T } | { ok: false; error: PublicScanError; fields: ValidationField[] };
+const failure = (error: PublicScanError, fields: ValidationField[] = []) => ({
+  ok: false as const,
+  error,
+  fields,
+});
+
+export function createScanApplication(dependencies: {
+  repository: ScanRepository;
+  executor: ScanExecutor;
+  id: () => string;
+  claimToken: () => string;
+  clock: () => string;
+}) {
+  const { repository, executor } = dependencies;
+  const now = () => managedScanJobSchema.shape.updatedAt.parse(dependencies.clock());
+  return {
+    async submit(
+      input: unknown,
+    ): Promise<ApplicationResult<{ job: ManagedScanJob; reused: boolean }>> {
+      const parsed = scanSubmissionSchema.safeParse(input);
+      if (!parsed.success) {
+        const allowed: readonly string[] = [
+          "url",
+          "operatorCountry",
+          "targetMarkets",
+          "siteContext",
+          "catalogVersion",
+          "idempotencyKey",
+        ];
+        const fields = new Set<ValidationField>();
+        for (const field of allowed)
+          if (parsed.error.issues.some((issue) => issue.path[0] === field)) {
+            // Explicit allowlist prevents input names or Zod messages from entering the public error.
+            if (
+              field === "url" ||
+              field === "operatorCountry" ||
+              field === "targetMarkets" ||
+              field === "siteContext" ||
+              field === "catalogVersion" ||
+              field === "idempotencyKey"
+            )
+              fields.add(field);
+          }
+        return failure(
+          publicScanError(
+            fields.has("catalogVersion") ? "unsupported_catalog" : "invalid_input",
+            "waiting",
+          ),
+          [...fields],
+        );
+      }
+      try {
+        const timestamp = now();
+        const job = managedScanJobSchema.parse({
+          ...parsed.data,
+          id: dependencies.id(),
+          status: "queued",
+          phase: "waiting",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          attempt: 0,
+        });
+        const result = await repository.createJob(job);
+        return result.status === "conflict"
+          ? failure(publicScanError("idempotency_conflict", "waiting"))
+          : { ok: true, value: { job: result.job, reused: result.status === "existing" } };
+      } catch {
+        return failure(publicScanError("internal_error", "waiting"));
+      }
+    },
+    async read(id: unknown): Promise<ApplicationResult<ManagedScanJob>> {
+      const parsed = opaqueJobIdSchema.safeParse(id);
+      if (!parsed.success) return failure(publicScanError("invalid_input", "waiting"), ["id"]);
+      try {
+        const job = await repository.findJob(parsed.data);
+        return job ? { ok: true, value: job } : failure(publicScanError("not_found", "waiting"));
+      } catch {
+        return failure(publicScanError("internal_error", "waiting"));
+      }
+    },
+    async runNext(): Promise<ApplicationResult<ManagedScanJob | null>> {
+      let claim: ScanClaim | null;
+      try {
+        claim = await repository.claimNext(now(), dependencies.claimToken());
+      } catch {
+        return failure(publicScanError("internal_error", "waiting"));
+      }
+      if (!claim) return { ok: true, value: null };
+      const { token } = claim;
+      let current = claim.job;
+      let acceptingProgress = true;
+      let progressFailed = false;
+      let progress = Promise.resolve();
+      const advance = async (phase: RunningScanPhase) => {
+        current = await repository.updatePhase(current.id, token, phase, now());
+      };
+      try {
+        const startedAt = current.startedAt;
+        if (!startedAt) throw new ScanExecutionError("internal_error");
+        const report = await executor.execute(structuredClone(current.request), {
+          jobId: current.id,
+          createdAt: current.createdAt,
+          startedAt,
+          catalogVersion: current.catalogVersion,
+          onPhase(phase) {
+            if (!acceptingProgress) return Promise.resolve();
+            progress = progress.then(async () => {
+              if (progressFailed) return;
+              try {
+                await advance(phase);
+              } catch {
+                progressFailed = true;
+              }
+            });
+            return progress;
+          },
+        });
+        acceptingProgress = false;
+        await progress;
+        if (progressFailed) throw new ScanExecutionError("internal_error");
+        await advance("finalizing");
+        const status = deriveScanTerminalStatus(report);
+        if (status === "failed") throw new ScanExecutionError("internal_error");
+        const finalizedReport = scanReportSchema.parse({
+          ...report,
+          job: { ...report.job, status },
+        });
+        current = await repository.completeJob(current.id, token, finalizedReport, now());
+        return { ok: true, value: current };
+      } catch (error) {
+        acceptingProgress = false;
+        await progress;
+        try {
+          // Clock failures cannot strand an otherwise writable in-memory job.
+          let timestamp = current.updatedAt;
+          try {
+            const value = now();
+            if (Date.parse(value) >= Date.parse(timestamp)) timestamp = value;
+          } catch {
+            /* retain last validated timestamp */
+          }
+          const saved = await repository.failJob(
+            current.id,
+            token,
+            sanitizeScanFailure(progressFailed ? undefined : error, current.phase),
+            timestamp,
+          );
+          return { ok: true, value: saved };
+        } catch {
+          // A failed persistence operation is not reported as a successful finalization.
+          return failure(publicScanError("internal_error", current.phase));
+        }
+      }
+    },
+  };
+}

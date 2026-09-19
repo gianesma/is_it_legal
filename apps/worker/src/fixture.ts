@@ -47,6 +47,7 @@ export function evaluateLocalFixture() {
     },
   };
   return evaluateScanEvidence({
+    catalogVersion: "1.0.0",
     job,
     evidence: [evidence],
     evaluatedAt: "2026-09-18T09:02:00Z",

@@ -12,7 +12,7 @@ const limitations = [
   "URL ridotti all'origine; corpo e valori integrali degli header non conservati.",
 ];
 
-function evidenceData(
+export function evidenceData(
   progress: SecureHttpProgress,
   response?: SecureHttpResponse,
   error?: SecureTransportError,

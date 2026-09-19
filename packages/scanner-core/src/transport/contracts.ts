@@ -9,6 +9,7 @@ const messages = {
   timeout: "Tempo massimo superato.",
   cancelled: "Richiesta annullata.",
   unsafe_redirect: "Redirect non consentito.",
+  redirect_policy_blocked: "Redirect escluso dalla policy di raccolta.",
   redirect_limit: "Limite o ciclo di redirect rilevato.",
   response_too_large: "Limite di dimensione della risposta superato.",
   unsupported_content_encoding: "Codifica della risposta non supportata.",
@@ -78,6 +79,21 @@ export interface SecureHttpRequest {
   url: SecureHttpUrl;
   method: "GET" | "HEAD";
   signal?: AbortSignal;
+  /** Additional restriction only; URL/DNS/socket verification remains mandatory. Synchronous. */
+  allowRedirect?: (target: SecureHttpUrl) => boolean;
+  /** Trusted synchronous consumer; buffer is cleared after return, never attached to responses/errors. */
+  consumeDocument?: (document: SecureHttpDocument) => undefined;
+}
+
+export interface SecureHttpDocument {
+  finalUrl: SecureHttpUrl;
+  statusCode: number;
+  contentType: string | null;
+  charset: string | null;
+  bytesRead: number;
+  bodySha256: string;
+  /** Only final text/html is buffered. No redirects, non-HTML bodies, streams or raw headers. */
+  body: Uint8Array | null;
 }
 
 export interface TlsMetadata {
@@ -88,7 +104,11 @@ export interface TlsMetadata {
 }
 
 /** Raw values are not retained, even for allowlisted response headers. */
-export const RETAINED_RESPONSE_HEADERS = ["strict-transport-security", "content-length"] as const;
+export const RETAINED_RESPONSE_HEADERS = [
+  "strict-transport-security",
+  "content-length",
+  "content-type",
+] as const;
 export interface FilteredResponseHeaders {
   hstsPresent: boolean;
   contentLength: number | null;

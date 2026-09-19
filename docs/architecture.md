@@ -2,15 +2,15 @@
 
 ## Confini e dipendenze
 
-| Modulo       | Responsabilità                                                 | Dipendenze interne   |
-| ------------ | -------------------------------------------------------------- | -------------------- |
-| web          | Presentazione e future API; nessuna richiesta al sito inserito | shared, ui           |
-| worker       | Processo per la futura esecuzione asincrona                    | scanner-core, shared |
-| scanner-core | Job, report, trasporto HTTP protetto e collector di trasporto  | shared, rules        |
-| rules        | Valutazioni pure con applicabilità esplicita                   | shared               |
-| database     | Porta repository destinata a PostgreSQL                        | shared               |
-| shared       | Schemi e tipi di dominio, environment, policy URL              | Nessuna              |
-| ui           | Primitivi React essenziali                                     | Nessuna              |
+| Modulo       | Responsabilità                                                 | Dipendenze interne                        |
+| ------------ | -------------------------------------------------------------- | ----------------------------------------- |
+| web          | Presentazione e future API; nessuna richiesta al sito inserito | shared, ui                                |
+| worker       | Composizione run-once su coda/fixture offline                  | scanner-core, shared, database            |
+| scanner-core | Job, application service, report, trasporto e collector        | shared, rules, database (porta tipizzata) |
+| rules        | Valutazioni pure con applicabilità esplicita                   | shared                                    |
+| database     | Porta repository e adapter in memoria; PostgreSQL futuro       | shared                                    |
+| shared       | Schemi e tipi di dominio, environment, policy URL              | Nessuna                                   |
+| ui           | Primitivi React essenziali                                     | Nessuna                                   |
 
 Ogni workspace espone solo il proprio export pubblico. I pacchetti compilano ESM
 e dichiarazioni TypeScript in `dist` con tsc. Gli import relativi usano `.js` per
@@ -28,17 +28,16 @@ Non sono caricati font, immagini o script remoti.
 Futuro: input validato → creazione job → coda → worker → raccolta evidenze tramite
 adapter protetto → selezione/versionamento regole → valutazioni → report persistito.
 Oggi sono implementati i contratti di questi confini, `createScanJob`, `evaluateRule`,
-`evaluateCatalog`, `assembleScanReport` ed `evaluateScanEvidence`. La porta `EvidenceCollector` ha un'implementazione
-limitata al trasporto HTTP; nessun endpoint web riceve URL e nessuna coda collega
+`evaluateCatalog`, `assembleScanReport` ed `evaluateScanEvidence`. La porta `EvidenceCollector` ha implementazioni
+per il trasporto HTTP e per HTML statico con navigazione limitata; nessun endpoint web riceve URL e nessuna coda collega
 la homepage al worker.
 
 Il worker carica l'eventuale `.env` locale con l'API Node, valida configurazione,
-valuta una fixture sintetica locale attraverso scanner-core, stampa versione del
+valuta fixture sintetiche locali di regole e raccolta HTML attraverso scanner-core, stampa versione del
 catalogo, conteggi e limiti senza URL o segreti ed esce. Non apre connessioni né timer.
-`ScanRepository` specifica scritture atomiche e confronto dello stato atteso;
-la gestione completa delle transizioni, idempotenza, leasing e retry sarà definita
-insieme alla coda. Il confronto del solo stato non basta per leasing concorrenti:
-aggiungere un token/versione nell'adapter prima di attivare più worker.
+`ScanRepository` implementa ora il ciclo in memoria descritto sotto, con operazioni
+atomiche e token interno di acquisizione. Leasing, recupero dopo crash, retry e
+coordinamento distribuito restano da implementare prima di attivare più processi.
 
 ## Decisioni deliberate
 
@@ -122,8 +121,8 @@ interfacce o implementazioni speculative per tale analisi.
    rischio tecnico massimo e incertezze. Gli schemi verificano la coerenza del riepilogo.
 
 `scanner-core.evaluateScanEvidence` assembla il report senza contenere il catalogo
-né importare il trasporto dal proprio ingresso principale. Il worker usa soltanto
-la fixture dichiaratamente sintetica in `src/fixture.ts`; non legge URL da CLI,
+né importare client di rete dal proprio ingresso principale. Il worker usa soltanto
+fixture dichiaratamente sintetiche locali; non legge URL da CLI,
 non espone endpoint e non rende operativo il pulsante web.
 
 Il catalogo è codice attendibile revisionato, non un sistema di plugin arbitrari:
@@ -133,3 +132,218 @@ un lock SHA-256 dei sorgenti normalizzati LF impedisce cambiamenti silenziosi al
 prima versione pubblicata. Non è una firma né sostituisce la code review.
 La raccolta può produrre timestamp e ID nuovi; la riproducibilità riguarda la
 valutazione delle medesime evidenze, versioni e timestamp forniti.
+
+## HTML statico: quarto incremento
+
+Ingresso separato `@site-compliance/scanner-core/html`, Node-only e non riesportato
+dal barrel principale. `createStaticHtmlCollector({ clock, transport? })` implementa
+EvidenceCollector. Il trasporto predefinito è la factory sicura, una nuova sessione
+per invocazione `collect`. L'iniezione accetta un trasporto attendibile con la stessa
+API per composizione e fixture: non è una modalità per autorizzare reti private.
+Non condividere o ricreare sessioni nello stesso job per azzerarne i budget.
+
+Responsabilità:
+
+- `transport`: DNS/socket/TLS, budget, streaming e callback sincrona `consumeDocument`.
+  Solo per l'ultima risposta HTML viene allocato un buffer massimo 2 MiB; nessun
+  corpo di redirect viene consegnato. Controlli prima di ogni copia, azzeramento in
+  finally. `SecureHttpResponse` ed errori restano privi di corpo e URL completi.
+  MIME/charset sono etichette filtrate, non header arbitrari. SHA-256 del corpo è
+  disponibile nella callback; il buffer non deve essere trattenuto dal consumatore.
+- `html/policy.ts`: indicatori IT/EN, priorità, esclusioni di navigazione e redazione.
+- `html/parser.ts`: funzione pura `parseHtmlDocument(document, context)`, DOM transitorio
+  e osservazioni strutturate. Niente rete o clock implicito. Le destinazioni da
+  accodare sono SecureHttpUrl opachi con serializzazione redatta, non evidenze grezze.
+- `html/collector.ts`: coda ordinata, una richiesta GET alla volta, metadati di
+  trasporto associati alle pagine e riepilogo esplicito dei limiti. Clock iniettato
+  per tutte le nuove evidenze; ID stabili da hash del job e ordinali deterministici.
+- `shared/html.ts`: schemi specializzati dello stesso ObservedEvidence e limiti
+  di estrazione. Nessun nuovo modello concorrente di report.
+
+La prima richiesta può seguire redirect sicuri verso altra origine. La sua origine
+finale diventa vincolante per tutte le successive richieste. Ogni redirect successivo
+passa da `allowRedirect` prima di DNS/connessione alla destinazione; SSRF rimane
+obbligatoria anche se la callback approva. Sono esclusi anche redirect a query,
+azioni o action di form già note. Nessun retry o tentativo alternativo.
+
+Coda: privacy → cookie → note legali/societarie → termini → contatti → altri link;
+parità risolta con confronto lessicografico di URL normalizzati, senza locale.
+Gli URL vengono deduplicati dopo la rimozione dei fragment. WHATWG URL normalizza
+host, dot-segment e porte predefinite; la policy condivisa rimuove il punto finale
+del nome host. `/privacy` e `/privacy/` restano distinti, così come maiuscole del
+path ed escape non equivalenti. Nessuna rimozione aggressiva di segmenti o query:
+gli URL con qualsiasi query sono registrabili ma non visitati, incluso l'input
+iniziale. Nessuna equivalenza fra sottodomini, schemi o porte non predefinite.
+
+Il primo `<base href>` risolvibile secondo policy viene usato; se il primo è
+invalido/non pubblico, si mantiene l'URL finale e si segnala baseIgnored (non si
+passa al secondo). Una base esterna può produrre candidati esterni, mai visite.
+Le action vengono solo osservate e rimosse dalle destinazioni note; anche un anchor
+che punta a un'action nota non viene seguito. Nessun metodo POST o invio di GET
+con campi. Un URL GET può comunque avere effetti lato server non riconoscibili:
+la denylist non dimostra innocuità di endpoint arbitrari.
+
+### Parser scelto e limiti
+
+Non era presente un parser HTML nel workspace. Aggiunto solo `parse5@8.0.1`
+(dipendenza transitiva `entities@8.1.0`, entrambe nel lockfile), parser HTML5 ESM
+con tipi inclusi, senza browser, rete o esecuzione JS. API verificate nei file
+installati: parse, defaultTreeAdapter e callback di errore. La dipendenza diretta
+occupa circa 337 KB non compressi; non serve un framework DOM/browser completo.
+Riferimenti: [documentazione parse5](https://parse5.js.org/) e [repository](https://github.com/inikulin/parse5).
+
+Solo text/html e byte UTF-8 validi o US-ASCII. Header charset precede meta; in
+assenza di entrambi si assume UTF-8, dichiarato nelle evidenze. XHTML/XML e altre
+codifiche restano non analizzabili. HTML recuperato da parse5 è partial, anche
+quando l'errore è il doctype mancante. Risposte fuori 2xx non vengono interpretate.
+Gli errori di parser non espongono frammenti o messaggi originali.
+
+Adapter limitato a 20.000 operazioni di creazione/inserimento DOM e profondità 256;
+gli attraversamenti sono iterativi. Questi limiti e i 2 MiB non sono un limite
+hard di CPU: il parsing sincrono non è interrompibile a metà da AbortSignal.
+Il trasporto ricontrolla cancellazione/deadline dopo la callback; l'infrastruttura
+deve imporre quote CPU/memoria e isolamento del worker.
+
+Il worker aggiunge una fixture locale di due pagine, usando soltanto l'API del
+collector e un trasporto simulato. Non conosce il parser e non invia richieste.
+Valuta ora le due condizioni documentali del catalogo 1.1.0 per UE e GB.
+Più evidenze di trasporto passate al catalogo richiedono
+selezione umana, come già previsto; non si cambia questa semantica retroattivamente.
+
+## Integrazione documentale 1.1.0
+
+`evaluateScanEvidence` calcola `buildSiteEvidenceIndex` una sola volta e passa la
+vista derivata a `@site-compliance/rules/documents.evaluateDocumentCatalog`.
+Il barrel scanner importa soltanto il selettore puro, non collector, parser o
+client di trasporto. Il selettore riusa la redazione Node già esistente; il rules
+package continua a dipendere soltanto da shared, senza importare scanner-core.
+I tipi dell'indice sono ora derivati dagli schemi Zod in shared e riesportati
+dall'API precedente: nessun secondo modello di selezione.
+
+Il confine rules valida indice, evidenze specializzate e riferimenti; l'indice è
+una vista interna attendibile, non un input di un endpoint pubblico. Non sono
+accettate evidenze HTML manuali o versioni di collector sconosciute. La selezione
+non viene ripetuta dai quattro valutatori. Le alternative restano nell'indice e
+nei riferimenti del report, senza introdurre un formato di report concorrente.
+
+`documents.ts` definisce fonti, scope e catalogo; `document-evaluation.ts` contiene
+solo logica pura sulla reperibilità privacy e sui form. Il motore e il resolver
+geografico esistenti sono riutilizzati senza modificarli. Il catalogo nuovo mantiene
+le quattro funzioni tecniche precedenti e aggiunge quattro valutazioni distinte
+UE/GB. Nessun download delle fonti durante scansioni, nessuna AI a runtime.
+
+Il formato report resta 1.1.0; il catalogo è 1.1.0, engine/registro restano 1.0.0.
+L'unico contratto storico ampliato ha uno snapshot vincolato al vecchio hash;
+manifest e logica del catalogo 1.0.0 sono conservati. La selezione esplicita
+`catalogVersion: "1.0.0"` conserva il replay tecnico e la fixture precedente.
+Il worker stampa anche le quattro nuove valutazioni della fixture HTML locale
+(candidata privacy interna e modulo email/messaggio), poi termina.
+
+## Application layer asincrono in memoria
+
+`@site-compliance/scanner-core/application` è un ingresso Node-only separato:
+non modifica l'ingresso scanner bloccato dai catalog lock. Offre
+`createScanApplication({ repository, executor, id, claimToken, clock })` con
+`submit(input)`, `read(id)` e `runNext()`. Nessun executor di rete predefinito.
+Il risultato è `{ ok, value }` oppure un errore pubblico con campi invalidi sicuri.
+Per `runNext`, `ok: true` significa operazione gestita: il job restituito può
+essere fallito; `value: null` significa coda vuota. Nessun polling o retry automatico.
+
+`shared/scan-lifecycle.ts` estende lo stesso ScanJob tramite `managedScanJobSchema`:
+richiesta canonica, catalogo fissato, `updatedAt`, tentativo, fase, report oppure
+errore. Non cambia contratti di report o cataloghi 1.0.0/1.1.0. Si riutilizzano gli
+stati già esistenti: `completed` e `partial` sono entrambi successi di esecuzione
+con report (il secondo preserva i limiti della raccolta); non si introduce `succeeded`.
+
+```text
+queued / waiting
+  -> running / validating_target
+  -> running / collecting_evidence
+  -> running / evaluating
+  -> running / finalizing
+  -> completed oppure partial / completed, con report
+
+running / qualsiasi fase attiva -> failed / stessa fase, con errore pubblico
+```
+
+Non si salta una fase e non si torna indietro; ripetere la stessa fase è innocuo.
+Un job terminale non viene riacquisito. Il tentativo passa da 0 a 1 alla claim.
+La fase `validating_target` non significa DNS già verificato: qui sono disponibili
+solo la validazione sintattica e il controllo del target dell'adapter offline.
+La verifica di connessione resta responsabilità esclusiva del trasporto sicuro.
+Non si pubblicano percentuali inventate.
+
+La submission riutilizza scanRequestSchema e la policy URL senza DNS/IO. Normalizza
+URL come già previsto, ordina/deduplica mercati e trattamenti dichiarati, rifiuta
+worldwide insieme a mercati espliciti. Non equipara slash finali o query ordinate
+diversamente. Paesi restano nel formato alpha-2 maiuscolo, non un catalogo ISO
+completo. Catalogo predefinito 1.1.0, selezionabile 1.0.0, fissato prima della coda.
+
+Idempotenza: chiave opzionale del chiamante; stessa chiave e richiesta canonica
+(incluso catalogo) restituiscono lo stesso job, anche terminale. Una richiesta
+diversa produce conflitto. Senza chiave ogni invio è nuovo, anche a URL identico.
+L'ambito attuale è l'intera istanza repository: nessun utente/tenant o account.
+Prima di un'API pubblica servirà una policy di ambito, autorizzazione e retention.
+
+La porta ScanRepository preesistente è evoluta, non duplicata. Il vecchio updateJob
+generico, mai usato da adapter, è sostituito da claim/updatePhase/completeJob/failJob;
+findJob e findReport restano. Create gestisce atomicamente anche l'idempotenza;
+claimNext ordina per creazione e poi ID. Un token di claim resta fuori dal job
+pubblico e deve corrispondere per ogni scrittura del worker. Job e report vengono
+validati e salvati insieme, senza finestra “completato ma report assente”. Il report
+deve riferire job, richiesta canonica, date e catalogo corretti. Ogni lettura o
+scrittura restituisce copie isolate, inclusi oggetti annidati.
+
+L'adapter Map non effettua await fra lettura/verifica/scrittura. L'atomicità vale
+solo nello stesso processo/istanza: non è una coda distribuita, non è durevole, non
+ha lease/scadenze e non recupera job running dopo un crash. Se falliscono sia la
+scrittura del report sia quella di fallimento, il servizio restituisce un errore
+operativo, non finge un job terminale; il futuro adapter dovrà gestire riconciliazione.
+Errori dell'executor e clock gestibili vengono finalizzati con errore pubblico;
+notifiche tardive non possono mutare job terminali.
+
+Il worker compone repository in memoria ed executor offline sulle fixture HTML
+esistenti. Inserisce un job fisso, chiama runNext una volta e verifica la coda
+vuota, stampa solo riepiloghi ed esce. Nessun argomento CLI avvia scansioni; l'adapter
+rifiuta destinazioni diverse da quella fittizia prevista senza fallback di rete.
+Le nuove dipendenze sono soltanto collegamenti a workspace già esistenti: scanner
+usa la porta database e worker ne compone l'adapter. Nessuna dipendenza esterna nuova.
+
+Prossimo adapter: PostgreSQL con vincolo univoco sull'ambito/chiave di idempotenza,
+transazioni per creazione e completamento, acquisizione bloccata/atomica e ownership
+verificata nelle scritture. Leasing, fencing e recupero dopo crash vanno progettati
+prima della concorrenza distribuita. Web/API resteranno separati da collector e rete;
+si limiteranno ai use case autorizzati. Nessuna AI nel runtime.
+
+### Semantica terminale e copertura tecnica
+
+`deriveScanTerminalStatus(report)` in shared/scan-lifecycle.ts è pura, senza clock
+o IO e indipendente dall'ordine delle evidenze. Si usa solo dopo la valutazione:
+un report assente/invalido produce `failed`; un report valido produce `partial`
+se dichiara già raccolta incompleta (`job.status`) o contiene segnali tecnici
+strutturati di perdita, altrimenti `completed`. Non interpreta testi di reason,
+limitations, rationale o coverageWarnings, né rischio, confidenza o esiti delle regole.
+
+Segnali: summary HTML partial, URL pendenti, coda troncata, pagine osservate inferiori
+ai tentativi; pagine partial/error/not_analyzable, errori di parsing, flag di
+troncamento o conteggi conservati inferiori agli osservati; troncamenti di form,
+campi e anchor; trasporto 1.0.0 interrotto o con codice errore non nullo. Budget
+pagine/richieste/byte e problemi su pagine secondarie passano tramite questi campi,
+non tramite riconoscimento dei messaggi. Riferimenti HTML invalidi rendono il report
+inutilizzabile per la nuova finalizzazione. Schemi e lettura dei report storici,
+cataloghi e lock restano invariati; nessun report precedente viene riscritto.
+
+L'application service normalizza lo stato del nuovo report prima di salvarlo;
+il contratto ManagedScanJob rifiuta completed in contraddizione con tali segnali.
+Partial conserva il report e non contiene errore fatale; failed conserva solo
+l'errore pubblico. Un errore non fatale già raccolto nelle evidenze non diventa
+automaticamente fallimento: è l'executor a interrompere i casi fatali che impediscono
+un report valido. Gli errori di validazione della submission restano rifiuti prima
+della creazione del job, non job fittizi falliti.
+
+Completed non significa copertura dell'intero sito o adeguatezza giuridica.
+Privacy non osservata, possibili problemi, esiti manuali/non applicabili e perfino
+un errore del singolo controllo non sono da soli limiti di raccolta. Il collector
+attuale dichiara sempre coverage partial: l'executor la conserva nello stato del
+report, anche quando il summary della sola coda limitata è complete. Non si elimina
+questa dichiarazione automaticamente. Il worker offline rimane quindi partial.
