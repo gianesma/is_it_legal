@@ -96,12 +96,22 @@ export function summarizeScanResource(resource: ScanResourceV1): ScanSummaryView
       suggestions.add(
         "Copertura limitata al markup statico: JavaScript, traffico di rete e cookie reali non sono stati osservati. L'assenza statica di un banner non prova l'assenza di cookie non essenziali; è necessaria una verifica dinamica prima di ogni conclusione.",
       );
+    // The business baseline is presence-only and never a legal verification: a positive row
+    // must not read as "verified company data" and an empty row must not read as "private site".
+    const businessStaticOnly =
+      evaluation.ruleId.startsWith("business.") && evaluation.outcome === "no_concern_observed";
+    if (businessStaticOnly)
+      suggestions.add(
+        "Copertura limitata al markup statico: completezza, autenticità, titolarità e natura commerciale non sono verificate e nessun registro è consultato. È necessaria una revisione legale prima di ogni conclusione.",
+      );
     return {
       title: rule?.title ?? evaluation.ruleId,
       jurisdiction: evaluation.jurisdiction.name,
-      outcome: staticAbsenceOnly
-        ? "Nessun banner/CMP osservato staticamente"
-        : (OUTCOME_LABELS[evaluation.outcome] ?? evaluation.outcome),
+      outcome: businessStaticOnly
+        ? "Nessun rilievo osservato staticamente"
+        : staticAbsenceOnly
+          ? "Nessun banner/CMP osservato staticamente"
+          : (OUTCOME_LABELS[evaluation.outcome] ?? evaluation.outcome),
       risk: evaluation.risk !== null ? (RISK_LABELS[evaluation.risk] ?? evaluation.risk) : null,
       confidence: CONFIDENCE_LABELS[evaluation.confidence] ?? evaluation.confidence,
       requiresHumanReview: evaluation.requiresHumanReview,

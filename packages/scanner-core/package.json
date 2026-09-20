@@ -42,6 +42,13 @@
       "node": {
         "import": "./dist/consent/index.js"
       }
+    },
+    "./business": {
+      "types": "./dist/business/index.d.ts",
+      "browser": null,
+      "node": {
+        "import": "./dist/business/index.js"
+      }
     }
   },
   "files": [

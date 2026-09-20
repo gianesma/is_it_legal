@@ -350,10 +350,25 @@ per replay esplicito. Non aggiornare hash pubblicati per accomodare cambiamenti 
 `publications/1.2.0.json` pubblica il catalogo additivo di consenso: la sua lista di
 file è la superficie 1.1.0 intatta (stessi byte, stesso ordine) più
 `shared/consent-evidence.ts`, `rules/consent.ts`, `rules/consent-evaluation.ts` e
-`scanner-core/consent/index.ts`, con un proprio SHA-256. 1.2.0 è il default risolto
-per le nuove richieste senza versione esplicita, salvato nel job prima del
-fingerprint; 1.0.0/1.1.0 restano disponibili come replay esplicito sull'ingresso
-bloccato e il worker dispatcia le tre versioni senza fallback automatico. Le quattro regole UE27/GB
+`scanner-core/consent/index.ts`, con un proprio SHA-256. 1.2.0 resta disponibile
+come replay esplicito; 1.0.0/1.1.0 restano sull'ingresso bloccato e il worker
+dispatcia tutte le versioni senza fallback automatico.
+
+`publications/1.3.0.json` pubblica il catalogo additivo aziendale e vincola per
+SHA-256 soltanto la nuova superficie semantica: `shared/business-evidence.ts`,
+`rules/business.ts`, `rules/business-evaluation.ts`, `scanner-core/business/index.ts`
+e `scanner-core/business/evaluate.ts`. Le quattro regole UE27/GB (reperibilità
+tecnica della pagina con informazioni aziendali; revisione manuale degli indicatori
+osservati) citano soltanto testi ufficiali verificabili — Direttiva 2000/31/CE
+art. 5(1) per UE27 con il suo ambito limitato ai prestatori di servizi della
+società dell'informazione (recepimento nazionale variabile: revisione legale
+necessaria) e Electronic Commerce (EC Directive) Regulations 2002, regulation 6,
+per GB — e nessun obbligo uniforme è formulato: la sede UE/GB può rendere
+pertinente la baseline, il solo mercato destinatario o worldwide produce revisione
+manuale, e nessun campo è dichiarato sempre obbligatorio. 1.3.0 è il default
+risolto per le nuove richieste senza versione esplicita, salvato nel job prima del
+fingerprint; la migrazione forward-only 005 ammette la versione senza modificare
+001–004. Le quattro regole UE27/GB
 distinte (reperibilità tecnica della Cookie Policy, revisione manuale dell'interfaccia
 di consenso statica) riusano la categoria `documentary_baseline` perché lo schema del
 catalogo (bloccato) limita le categorie disponibili e le fonti sono norma e guida

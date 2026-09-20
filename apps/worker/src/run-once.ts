@@ -39,10 +39,10 @@ export function createOfflineFixtureExecutor(clock: () => string): ScanExecutor 
 }
 
 /** Demonstration queue in one process; no polling, CLI input, persistence or real network.
- * The submission declares no catalog version: the resolved default 1.2.0 must survive
+ * The submission declares no catalog version: the resolved default 1.3.0 must survive
  * queueing, fingerprinting and execution exactly like an explicit version. */
 export async function runLocalQueueFixture() {
-  const clock = () => "2026-09-20T09:00:00Z";
+  const clock = () => "2026-09-21T09:00:00Z";
   const repository = createMemoryScanRepository();
   const application = createScanApplication({
     repository,

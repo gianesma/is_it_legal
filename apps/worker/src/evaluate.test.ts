@@ -6,6 +6,7 @@ import { collectLocalHtmlFixture } from "./html-fixture.js";
 import { evaluateCollectedEvidence } from "./evaluate.js";
 
 const time = "2026-09-20T09:00:00Z";
+const businessTime = "2026-09-21T09:00:00Z";
 const evaluatedJob = {
   id: "local-html-fixture",
   status: "partial" as const,
@@ -33,6 +34,35 @@ describe("catalog version dispatch for collected evidence", () => {
     expect(report.evaluationRun?.catalogVersion).toBe("1.2.0");
     expect(report.rules).toHaveLength(12);
     expect(report.evaluations.filter((item) => item.ruleId.startsWith("consent."))).toHaveLength(4);
+  });
+  it("resolves 1.3.0 through the additive business entry with all sixteen rules", async () => {
+    const collected = await collectLocalHtmlFixture(
+      {
+        id: "local-html-fixture",
+        status: "queued" as const,
+        createdAt: businessTime,
+        request: evaluatedJob.request,
+      },
+      () => businessTime,
+    );
+    const report = evaluateCollectedEvidence({
+      job: {
+        ...evaluatedJob,
+        createdAt: businessTime,
+        startedAt: businessTime,
+        finishedAt: businessTime,
+      },
+      evidence: collected.evidence,
+      evaluatedAt: businessTime,
+      limitations: collected.limitations,
+      catalogVersion: "1.3.0",
+    });
+    expect(scanReportSchema.parse(report)).toEqual(report);
+    expect(report.evaluationRun?.catalogVersion).toBe("1.3.0");
+    expect(report.rules).toHaveLength(16);
+    expect(report.evaluations.filter((item) => item.ruleId.startsWith("business."))).toHaveLength(
+      4,
+    );
   });
   it("keeps 1.0.0 and 1.1.0 on the pinned historical evaluators, ignoring the consent stream", async () => {
     const collected = await collectLocalHtmlFixture();

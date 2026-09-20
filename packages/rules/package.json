@@ -12,6 +12,10 @@
       "types": "./dist/consent.d.ts",
       "import": "./dist/consent.js"
     },
+    "./business": {
+      "types": "./dist/business.d.ts",
+      "import": "./dist/business.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

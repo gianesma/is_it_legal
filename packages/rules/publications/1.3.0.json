@@ -1,0 +1,13 @@
+{
+  "catalogVersion": "1.3.0",
+  "engineVersion": "1.0.0",
+  "registryVersion": "1.0.0",
+  "sha256": "b53d73bc0a906798f5c8e3858545d3cde42a6c1c193460250d7f288bc5ad2da2",
+  "files": [
+    "packages/shared/src/business-evidence.ts",
+    "packages/rules/src/business.ts",
+    "packages/rules/src/business-evaluation.ts",
+    "packages/scanner-core/src/business/index.ts",
+    "packages/scanner-core/src/business/evaluate.ts"
+  ]
+}

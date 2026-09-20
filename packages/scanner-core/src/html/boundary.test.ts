@@ -16,6 +16,7 @@ describe("HTML runtime boundaries", () => {
       "../transport/document.js",
       "../transport/collector.js",
       "./collector.js",
+      "./business.js",
       "./candidates.js",
       "./consent.js",
       "./parser.js",

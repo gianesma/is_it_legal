@@ -1,12 +1,18 @@
 import { parse, defaultTreeAdapter } from "parse5";
 import type { DefaultTreeAdapterTypes as Tree } from "parse5";
 import {
+  BUSINESS_COLLECTION_LIMITS as businessLimits,
+  businessEvidenceSchema,
   CONSENT_COLLECTION_LIMITS as consentLimits,
   consentEvidenceSchema,
   HTML_COLLECTION_LIMITS as limits,
   htmlEvidenceSchema,
 } from "@site-compliance/shared";
 import type {
+  BusinessEvidence,
+  BusinessEvidenceData,
+  BusinessExclusion,
+  BusinessPageRole,
   ConsentAction,
   ConsentEvidence,
   ConsentEvidenceData,
@@ -19,6 +25,16 @@ import type { SecureHttpDocument } from "../transport/contracts.js";
 import { SecureHttpUrl } from "../transport/contracts.js";
 import { DEFAULT_SCAN_LIMITS } from "../security.js";
 import { documentType } from "../transport/document.js";
+import {
+  businessAddressSignals,
+  businessContactSignals,
+  businessIdentifierSignals,
+  businessLegalNoticeMatch,
+  businessOrganisationSignals,
+  businessRegistryMatch,
+  businessRegistryTerms,
+  businessTextExclusion,
+} from "./business.js";
 import { candidateForLink } from "./candidates.js";
 import type { CandidateLabel } from "./candidates.js";
 import {
@@ -60,6 +76,8 @@ export interface ParsedHtmlPage {
   evidence: HtmlEvidence[];
   /** Additive `html-consent` records; no locked consumer reads them. */
   consent: ConsentEvidence[];
+  /** Additive `html-business` records; presence-only observations, no locked consumer reads them. */
+  business: BusinessEvidence[];
   page: HtmlEvidence;
   discovered: DiscoveredPage[];
   formActions: SecureHttpUrl[];
@@ -298,6 +316,29 @@ export function makeConsentEvidence(
     data,
   });
 }
+/**
+ * The additive business stream: same page context, separate collector identity, so nothing the
+ * published catalog validates is extended. Presence, category, format and redacted provenance
+ * only; never a company identity, ownership, authenticity or availability finding.
+ */
+export function makeBusinessEvidence(
+  context: HtmlPageContext,
+  suffix: string,
+  data: BusinessEvidenceData,
+): BusinessEvidence {
+  return businessEvidenceSchema.parse({
+    id: `${context.pageId}:${suffix}`,
+    scanJobId: context.scanJobId,
+    kind: "company_details",
+    sourceUrl: redactHtmlUrl(context.requestedUrl),
+    observedAt: context.observedAt,
+    observation:
+      "Static business-signal observation or candidate only; no legal assessment, no registry lookup and no proof of company identity, ownership or authenticity.",
+    collectionMethod: "automatic",
+    collector: { id: "html-business", version: "1.0.0" },
+    data,
+  });
+}
 export function emptyPageData(
   context: HtmlPageContext,
 ): Extract<HtmlEvidenceData, { recordType: "page" }> {
@@ -503,6 +544,115 @@ function linkRelation(element: Tree.Element, scanOrigin: string): "internal" | "
   return href ? (new URL(href).origin === scanOrigin ? "internal" : "external") : null;
 }
 
+type BusinessCategory =
+  "legal" | "organisation" | "identifier" | "address" | "contact" | "registry";
+interface BusinessCounter {
+  observed: number;
+  retained: number;
+  limit: number;
+}
+/** Bounded join of closed-vocabulary names only: page text never enters a business record. */
+function joinBusinessTerms(values: readonly string[], max: number): string {
+  return values.slice(0, businessLimits.terms).join(", ").slice(0, max);
+}
+/** Source names are joined without spaces, exactly like the additive consent stream. */
+function joinBusinessSources(values: readonly string[]): string {
+  return values.slice(0, businessLimits.sources).join(",");
+}
+function positionOf(node: Tree.Node): "header" | "footer" | "main" | "body" {
+  return ancestor(node, "footer")
+    ? "footer"
+    : ancestor(node, "header")
+      ? "header"
+      : ancestor(node, "main")
+        ? "main"
+        : "body";
+}
+/**
+ * Additive business signals from page text. Every record keeps presence, category, format,
+ * observed components and redacted provenance only: no company name, identifier value,
+ * registration number, address, email or phone is read out, stored or hashed, and copyright,
+ * order/customer, placeholder and Privacy Policy wording is recorded as an exclusion instead.
+ */
+function collectBusiness(
+  context: HtmlPageContext,
+  pageRole: BusinessPageRole,
+  texts: readonly Tree.TextNode[],
+  push: (category: BusinessCategory, data: BusinessEvidenceData) => void,
+): void {
+  for (const text of texts) {
+    if (
+      invisible(text) ||
+      ancestor(text, "script") ||
+      ancestor(text, "style") ||
+      ancestor(text, "textarea") ||
+      ancestor(text, "select")
+    )
+      continue;
+    const raw = text.value.slice(0, 4096);
+    if (!raw.trim()) continue;
+    // A Privacy Policy body describes a policy, not a company: those signals stay presence-only.
+    const exclusion =
+      businessTextExclusion(raw) ?? (pageRole === "privacy_policy" ? "privacy_policy_scope" : null);
+    const position = positionOf(text);
+    for (const signal of businessOrganisationSignals(raw))
+      push("organisation", {
+        recordType: "organisation_signal",
+        pageEvidenceId: context.pageId,
+        signal: signal.signal,
+        matchedTerms: joinBusinessTerms(signal.terms, 200),
+        position,
+        sources: "text",
+        exclusion,
+      });
+    for (const identifier of businessIdentifierSignals(raw))
+      push("identifier", {
+        recordType: "identifier_signal",
+        pageEvidenceId: context.pageId,
+        identifierType: identifier.identifierType,
+        countryPrefix: identifier.countryPrefix,
+        tokenLength: identifier.tokenLength,
+        formatValid: identifier.formatValid,
+        position,
+        sources: "text",
+        exclusion,
+      });
+    for (const address of businessAddressSignals(raw))
+      push("address", {
+        recordType: "address_signal",
+        pageEvidenceId: context.pageId,
+        signal: address.signal,
+        components: joinBusinessTerms(address.components, 120),
+        position,
+        sources: "text",
+        exclusion,
+      });
+    for (const contact of businessContactSignals(raw))
+      push("contact", {
+        recordType: "contact_signal",
+        pageEvidenceId: context.pageId,
+        kind: contact.kind,
+        format: contact.format,
+        position,
+        sources: "text",
+        exclusion,
+      });
+    const registryTerms = businessRegistryTerms(raw);
+    if (registryTerms.length)
+      push("registry", {
+        recordType: "registry_reference",
+        pageEvidenceId: context.pageId,
+        linkEvidenceId: null,
+        url: null,
+        relation: null,
+        matchedTerms: joinBusinessTerms(registryTerms, 200),
+        sources: "text",
+        position,
+        exclusion,
+      });
+  }
+}
+
 /** Pure, bounded parser. No body, DOM or unredacted text escapes the function. */
 export function parseHtmlDocument(
   document: SecureHttpDocument,
@@ -520,6 +670,7 @@ export function parseHtmlDocument(
   };
   const evidence: HtmlEvidence[] = [];
   const consentRecords: ConsentEvidence[] = [];
+  const businessRecords: BusinessEvidence[] = [];
   const discovered: DiscoveredPage[] = [];
   const formActions: SecureHttpUrl[] = [];
   const finish = (
@@ -532,6 +683,7 @@ export function parseHtmlDocument(
     return {
       evidence: [pageRecord, ...evidence],
       consent: consentRecords,
+      business: businessRecords,
       page: pageRecord,
       discovered,
       formActions,
@@ -667,6 +819,45 @@ export function parseHtmlDocument(
   let cmpHintsObserved = 0;
   let cmpHintsRetained = 0;
   let consentTruncated = false;
+  // The collected page's own role, from the locked document candidate of its title and URL.
+  const pageCandidate = candidateFor(page.title, document.finalUrl.href).candidate;
+  const pageRole: BusinessPageRole =
+    pageCandidate === "legal"
+      ? "legal_notice"
+      : pageCandidate === "privacy"
+        ? "privacy_policy"
+        : pageCandidate === "contact"
+          ? "contact"
+          : "other";
+  const businessCounters: Record<BusinessCategory, BusinessCounter> = {
+    legal: { observed: 0, retained: 0, limit: businessLimits.legalReferences },
+    organisation: { observed: 0, retained: 0, limit: businessLimits.organisationSignals },
+    identifier: { observed: 0, retained: 0, limit: businessLimits.identifierSignals },
+    address: { observed: 0, retained: 0, limit: businessLimits.addressSignals },
+    contact: { observed: 0, retained: 0, limit: businessLimits.contactSignals },
+    registry: { observed: 0, retained: 0, limit: businessLimits.registryReferences },
+  };
+  let businessTruncated = false;
+  const pushBusiness = (category: BusinessCategory, data: BusinessEvidenceData): void => {
+    const counter = businessCounters[category];
+    counter.observed++;
+    if (counter.retained >= counter.limit) {
+      businessTruncated = true;
+      return;
+    }
+    businessRecords.push(makeBusinessEvidence(context, `${category}:${counter.retained++}`, data));
+  };
+  /**
+   * A Privacy Policy candidate is policy scope, not a company reference; copyright, order and
+   * placeholder wording in the same label is recorded as an exclusion instead of a fact.
+   */
+  const businessLinkExclusion = (link: {
+    node: Tree.Element;
+    candidate: DocumentCandidate | null;
+  }): BusinessExclusion | null =>
+    link.candidate === "privacy"
+      ? "privacy_policy_scope"
+      : businessTextExclusion(textOf(link.node).raw.slice(0, 4096));
   const links: {
     node: Tree.Element;
     url: string;
@@ -784,6 +975,31 @@ export function parseHtmlDocument(
           ),
         );
     }
+    const legalNotice = businessLegalNoticeMatch(link.labels, link.url);
+    if (legalNotice)
+      pushBusiness("legal", {
+        recordType: "legal_reference",
+        pageEvidenceId: context.pageId,
+        linkEvidenceId: record.id,
+        url: redactedUrl,
+        relation: internal ? "internal" : "external",
+        matchedTerms: joinBusinessTerms(legalNotice.terms, 200),
+        sources: joinBusinessSources(legalNotice.sources),
+        exclusion: businessLinkExclusion(link),
+      });
+    const registry = businessRegistryMatch(link.labels, link.url);
+    if (registry)
+      pushBusiness("registry", {
+        recordType: "registry_reference",
+        pageEvidenceId: context.pageId,
+        linkEvidenceId: record.id,
+        url: redactedUrl,
+        relation: internal ? "internal" : "external",
+        matchedTerms: joinBusinessTerms(registry.terms, 200),
+        sources: joinBusinessSources(registry.sources),
+        position: positionOf(link.node),
+        exclusion: businessLinkExclusion(link),
+      });
     if (!exclusion)
       discovered.push({ url: SecureHttpUrl.parse(link.url), priority: priority(link.candidate) });
   }
@@ -970,13 +1186,7 @@ export function parseHtmlDocument(
         page.truncated = true;
         continue;
       }
-      const position = ancestor(text, "footer")
-        ? "footer"
-        : ancestor(text, "header")
-          ? "header"
-          : ancestor(text, "main")
-            ? "main"
-            : "body";
+      const position = positionOf(text);
       evidence.push(
         makeHtmlEvidence(
           context,
@@ -997,6 +1207,7 @@ export function parseHtmlDocument(
   const consent = collectConsent(context, elements);
   consentRecords.push(...consent.records);
   consentTruncated ||= consent.truncated;
+  collectBusiness(context, pageRole, texts, pushBusiness);
 
   for (const element of elements) {
     const tag = element.tagName;
@@ -1088,6 +1299,40 @@ export function parseHtmlDocument(
   );
   // A truncated consent collection is a truncated page collection: declared, never silent.
   page.truncated ||= consentTruncated;
+  // Same rule for the business stream; the per-page summary carries every observed/retained pair.
+  businessRecords.unshift(
+    makeBusinessEvidence(context, "business", {
+      recordType: "business_page",
+      pageEvidenceId: context.pageId,
+      pageRole,
+      legalReferencesObserved: businessCounters.legal.observed,
+      legalReferencesRetained: businessCounters.legal.retained,
+      organisationSignalsObserved: businessCounters.organisation.observed,
+      organisationSignalsRetained: businessCounters.organisation.retained,
+      identifierSignalsObserved: businessCounters.identifier.observed,
+      identifierSignalsRetained: businessCounters.identifier.retained,
+      addressSignalsObserved: businessCounters.address.observed,
+      addressSignalsRetained: businessCounters.address.retained,
+      contactSignalsObserved: businessCounters.contact.observed,
+      contactSignalsRetained: businessCounters.contact.retained,
+      registryReferencesObserved: businessCounters.registry.observed,
+      registryReferencesRetained: businessCounters.registry.retained,
+      sources: joinBusinessSources(
+        [
+          ...new Set(
+            businessRecords.flatMap((record) =>
+              record.data.sources
+                .split(",")
+                .map((source) => source.trim())
+                .filter(Boolean),
+            ),
+          ),
+        ].sort(stableCompare),
+      ),
+      truncated: businessTruncated,
+    }),
+  );
+  page.truncated ||= businessTruncated;
   return finish(
     page.truncated
       ? "collection_truncated"

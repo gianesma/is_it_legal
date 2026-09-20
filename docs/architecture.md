@@ -162,6 +162,10 @@ interfacce o implementazioni speculative per tale analisi.
    regole di consenso UE27/GB) e replica byte per byte le closure documentali bloccate;
    `consent-evaluation.ts` contiene solo logica pura e prudente sul flusso
    `html-consent`, senza IO, clock o ordine-dipendenza.
+7. `business.ts` pubblica il catalogo additivo 1.3.0 (dodici regole vincolate più
+   quattro regole aziendali UE27/GB) e replica byte per byte le closure documentali e
+   di consenso; `business-evaluation.ts` contiene solo logica pura e prudente sul
+   flusso `html-business`, con la sede come unico segnale prudente di pertinenza.
 
 `scanner-core.evaluateScanEvidence` assembla il report senza contenere il catalogo
 né importare client di rete dal proprio ingresso principale. L'ingresso additivo
@@ -201,6 +205,9 @@ Responsabilità:
   elenchi chiusi, mai valori grezzi di attributi o testi di pagina.
 - `html/candidates.ts`: matcher per fonte del flusso di consenso. Riusa vocabolario,
   priorità e redazione di `policy.ts` e non tocca il matcher pubblicato dei link.
+- `html/business.ts`: vocabolario IT/EN chiuso e classificatori di presenza del
+  flusso aziendale (forma societaria, identificativi, indirizzo, contatti, registri).
+  Solo token, forme e componenti tipografici: mai un valore conservato o hashato.
 - `html/parser.ts`: funzione pura `parseHtmlDocument(document, context)`, DOM transitorio
   e osservazioni strutturate. Niente rete o clock implicito. Le destinazioni da
   accodare sono SecureHttpUrl opachi con serializzazione redatta, non evidenze grezze.
@@ -212,6 +219,9 @@ Responsabilità:
 - `shared/consent-evidence.ts`: flusso additivo `html-consent@1.0.0` con i propri
   limiti e la validazione che compone quella pubblicata. Ignorato dai cataloghi
   1.0.0/1.1.0; letto soltanto dal catalogo 1.2.0.
+- `shared/business-evidence.ts`: flusso additivo `html-business@1.0.0` (segnali di
+  presenza, mai valori) e indice aziendale con priorità pagina → riferimento interno
+  → esterno. Ignorato dai cataloghi 1.0.0–1.2.0; letto soltanto dal catalogo 1.3.0.
 
 La prima richiesta può seguire redirect sicuri verso altra origine. La sua origine
 finale diventa vincolante per tutte le successive richieste. Ogni redirect successivo
@@ -405,11 +415,61 @@ applicabilità per sede/mercati (worldwide espande solo UE27/GB con l'avviso
 esistente), matrice degli esiti, raccolta incompleta, falsi positivi di navigazione,
 determinismo, lock e replay.
 
-## Percorso della versione: default 1.2.0 e dispatch del worker
+## Catalogo 1.3.0 e baseline aziendale statica
+
+`packages/rules/business.ts` pubblica quattro regole additive — per UE27 e GB:
+`business.eu|gb.corporate-info-findability` e `business.eu|gb.corporate-indicators-review`
+— insieme alle dodici regole vincolate, in un catalogo 1.3.0 valutato da
+`evaluateBusinessCatalog(input, indice documentale, indice aziendale)` sul flusso
+`html-business@1.0.0` (segnali di presenza: riferimenti a note legali, forma
+societaria, identificativi, indirizzo, contatti, riferimenti a registri; mai un
+valore conservato o hashato). L'indice `buildBusinessEvidenceIndex` mantiene la
+priorità pagina raccolta → riferimento interno → esterno, con ogni alternativa e le
+sue fonti.
+
+Semantica prudente, per entrambe le regole e per entrambi i mercati, senza
+dipendenza dall'ordine delle evidenze:
+
+- reperibilità: pagina interna analizzata con più categorie coerenti →
+  `no_concern_observed` con completezza, autenticità e titolarità espressamente non
+  verificate; solo link interno/esterno o segnali deboli/distribuiti →
+  `manual_review_required`; segnali aziendali rilevanti senza pagina informativa →
+  `potential_concern` soltanto con raccolta completa, rischio e confidenza `low`;
+  nessun segnale → `no_concern_observed` che non deduce natura privata o non
+  commerciale; segnali soltanto esclusi (segnaposto, copyright, riferimenti
+  d'ordine) → non contano come prova e richiedono revisione manuale; raccolta
+  incompleta → `inconclusive`; errore → `technical_error`;
+- indicatori: ogni indicatore osservato → `manual_review_required` (nessun singolo
+  VAT ID, indirizzo, email o registro prova conformità; lookup e autenticità dei
+  registri restano fuori ambito); nessun indicatore → `no_concern_observed` senza
+  deduzione di natura privata o non commerciale.
+
+Applicabilità prudente: la sola sede UE/GB può rendere pertinente la baseline; il
+solo mercato destinatario o `worldwide` seleziona la regola per revisione ma non
+dimostra stabilimento, forma giuridica o natura commerciale, quindi il valutatore
+restituisce `manual_review_required` e mai un esito certo. Tipo di operatore, forma
+societaria e attività restano sconosciuti: nessun campo è dichiarato sempre
+obbligatorio. Fonti: soltanto testi ufficiali verificabili — Direttiva 2000/31/CE
+art. 5(1) con il suo ambito limitato ai prestatori di servizi della società
+dell'informazione (recepimento nazionale variabile e non determinato
+automaticamente: revisione legale necessaria) per UE27; Electronic Commerce (EC
+Directive) Regulations 2002, regulation 6, per GB. L'interpretazione tecnica vive
+in descrizione, limiti e rationale; nessuna fonte è consultata a runtime.
+
+`publications/1.3.0.json` vincola per SHA-256 **soltanto la nuova superficie
+semantica** (`shared/business-evidence.ts`, `rules/business.ts`,
+`rules/business-evaluation.ts`, `scanner-core/business/index.ts` e
+`scanner-core/business/evaluate.ts`); le pubblicazioni 1.0.0/1.1.0/1.2.0 continuano
+a vincolare i propri file, nessun byte o hash precedente è cambiato e i quattro
+lock sono verificati insieme. Il corpus di nove casi è riusato nei test di
+catalogo: matrice degli esiti, applicabilità per sede/mercato/worldwide,
+determinismo, falsi positivi, lock e replay.
+
+## Percorso della versione: default 1.3.0 e dispatch del worker
 
 La risoluzione avviene in `shared/scan-lifecycle.ts` (fuori da ogni manifest
-pubblicato): `supportedCatalogSchema` ammette `1.0.0`, `1.1.0`, `1.2.0` e
-`scanSubmissionSchema` applica il default `1.2.0` prima della creazione del job.
+pubblicato): `supportedCatalogSchema` ammette `1.0.0`, `1.1.0`, `1.2.0`, `1.3.0` e
+`scanSubmissionSchema` applica il default `1.3.0` prima della creazione del job.
 La versione risolta è quindi persistita prima del fingerprint: partecipa a
 `canonicalSubmissionKey`, resta stabile durante coda, replay e futuri aggiornamenti,
 e i job storici conservano la propria versione. Lo schema del body HTTP
@@ -419,20 +479,23 @@ unsupported_catalog` sanitizzato. La UI pubblica non ha un selettore di catalogo
 non ne riceve uno: l'utente normale usa sempre il default corrente.
 
 Il dispatch avviene nel modulo additivo `apps/worker/src/evaluate.ts` (nessun file
-pubblicato è stato modificato): `1.2.0` usa l'ingresso additivo
+pubblicato è stato modificato): `1.3.0` usa l'ingresso additivo
+`@site-compliance/scanner-core/business`; `1.2.0` usa
 `@site-compliance/scanner-core/consent`; `1.0.0` e `1.1.0` restano sull'ingresso
 bloccato `evaluateScanEvidence`, che è l'unico replay storico; una versione
 sconosciuta lancia `ScanExecutionError("unsupported_catalog")` senza fallback verso
 un altro catalogo. L'executor reale e la fixture offline del worker condividono il
-dispatcher. La migrazione `004_consent_catalog.sql` estende il solo vincolo DB
-realmente incompatibile: il CHECK di `catalog_version` ammette `1.2.0` per i nuovi
-job, lasciando intatte le righe storiche.
+dispatcher. La migrazione forward-only `005_business_catalog.sql` estende il solo
+vincolo DB realmente incompatibile (il CHECK di `catalog_version` ammette `1.3.0`
+per i nuovi job) senza modificare 001–004 e lasciando intatte le righe storiche.
 
-Nel riepilogo UI, `summarizeScanResource` non presenta mai l'assenza statica di
-banner/CMP come un via libera: per il controllo di interfaccia con
+Nel riepilogo UI, `summarizeScanResource` non presenta mai la baseline come
+verifica legale: per il controllo di interfaccia di consenso con
 `no_concern_observed` l'etichetta diventa "Nessun banner/CMP osservato
-staticamente" con una nota esplicita di copertura limitata e verifica dinamica.
-L'esito del catalogo e i conteggi restano invariati: cambia solo la presentazione.
+staticamente" con nota di copertura limitata e verifica dinamica; per le regole
+aziendali con `no_concern_observed` diventa "Nessun rilievo osservato
+staticamente" con nota di copertura limitata e revisione legale. Gli esiti del
+catalogo e i conteggi restano invariati: cambia solo la presentazione.
 
 ## Application layer asincrono
 

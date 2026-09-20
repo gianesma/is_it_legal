@@ -1,5 +1,5 @@
 import {
-  consentCollectionEvidenceSchema,
+  businessCollectionEvidenceSchema,
   HTML_COLLECTION_LIMITS,
   observedEvidenceSchema,
   scanJobSchema,
@@ -29,6 +29,7 @@ const limitations = [
   "Queries are never followed. Paths/text are minimized; redaction cannot guarantee removal of every personal name or identifying hostname.",
   "Consent containers and controls are static markup hints, not runtime behaviour: a banner or a choice observed here proves neither valid consent nor a violation, and a static absence proves nothing.",
   "Inline scripts are never inspected and the transport retains no cookie header, so CMP hints come from external resource URLs only and no Set-Cookie presence or count is collected.",
+  "Business signals are presence-only static observations: a legal notice, identifier, address or contact observed here proves neither company identity, ownership nor authenticity, no registry lookup or online validation is performed, and an incomplete collection never implies absence.",
 ];
 
 export function createStaticHtmlCollector(
@@ -160,7 +161,7 @@ export function createStaticHtmlCollector(
           scanOrigin ??= new URL(finalHref).origin;
           visited.add(finalHref);
           queue.delete(finalHref);
-          evidence.push(...parsed.evidence, ...parsed.consent);
+          evidence.push(...parsed.evidence, ...parsed.consent, ...parsed.business);
           for (const action of parsed.formActions) {
             formActions.add(action.href);
             queue.delete(action.href);
@@ -222,7 +223,7 @@ export function createStaticHtmlCollector(
         }),
       );
       return {
-        evidence: consentCollectionEvidenceSchema.parse(evidence),
+        evidence: businessCollectionEvidenceSchema.parse(evidence),
         coverage: "partial",
         limitations: [
           ...limitations,

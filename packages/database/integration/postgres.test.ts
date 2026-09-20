@@ -56,7 +56,7 @@ describe("PostgreSQL storage and SQL integrity", () => {
     expect((await admin.query("SELECT * FROM schema_migrations ORDER BY name")).rows).toEqual(
       before.rows,
     );
-    expect(before.rows).toHaveLength(4);
+    expect(before.rows).toHaveLength(5);
   });
   it("rolls back all DDL and migration history when the second migration fails", async () => {
     await clearSchema();

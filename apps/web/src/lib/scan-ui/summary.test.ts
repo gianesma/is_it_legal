@@ -284,6 +284,105 @@ describe("summarizeScanResource", () => {
     const manual = summarizeScanResource(completedResource);
     expect(manual?.rules[0]?.outcome).toBe(OUTCOME_LABELS.potential_concern);
   });
+  it("never presents the business baseline as a legal verification", () => {
+    const businessRule = complianceRuleSchema.parse({
+      id: "business.eu.corporate-info-findability",
+      version: "1.0.0",
+      title: "Reperibilità tecnica di una pagina con informazioni aziendali",
+      jurisdiction: { code: "EU", kind: "supranational", name: "Unione europea" },
+      normativeSources: [
+        {
+          kind: "regulation",
+          title: "Direttiva 2000/31/CE (commercio elettronico)",
+          url: "https://eur-lex.europa.eu/eli/dir/2000/31/oj",
+          reference: "Articolo 5(1).",
+          retrievedAt: time,
+          reviewedOn: "2026-09-21",
+        },
+      ],
+      validFrom: "2026-09-21",
+      checkMode: "automatic",
+      requiredEvidenceKinds: ["company_details"],
+      applicabilityNotes: "La sede UE/GB può rendere pertinente la baseline.",
+      limitations: "Lookup e autenticità dei registri restano fuori ambito.",
+      suggestedCorrection: "Verificare manualmente completezza, autenticità e titolarità.",
+    });
+    const businessEvaluation = ruleEvaluationSchema.parse({
+      id: "eval-business",
+      scanJobId: "scan-1",
+      ruleId: businessRule.id,
+      ruleVersion: "1.0.0",
+      jurisdiction: businessRule.jurisdiction,
+      evaluatedAt: time,
+      method: "automatic",
+      outcome: "no_concern_observed",
+      evidenceIds: ["ev-1"],
+      risk: "none_detected",
+      confidence: "medium",
+      rationale: "Pagina interna analizzata con più categorie coerenti.",
+      requiresHumanReview: true,
+    });
+    const businessReport = scanReportSchema.parse({
+      ...report,
+      rules: [rule, businessRule],
+      evaluations: [evaluation, businessEvaluation],
+      evaluationRun: {
+        catalogVersion: "1.3.0",
+        engineVersion: "1.0.0",
+        jurisdictionRegistryVersion: "1.0.0",
+        evaluatedAt: time,
+        applicability: [
+          {
+            ruleId: rule.id,
+            ruleVersion: rule.version,
+            status: "applicable" as const,
+            reason: "operator" as const,
+            rationale: "Sede legale nell'Unione europea.",
+          },
+          {
+            ruleId: businessRule.id,
+            ruleVersion: "1.0.0",
+            status: "applicable" as const,
+            reason: "operator" as const,
+            rationale: "Sede legale nell'Unione europea.",
+          },
+        ],
+        consideredRules: [
+          `${rule.id}@${rule.version}`,
+          `${businessRule.id}@${businessRule.version}`,
+        ],
+        appliedRules: [`${rule.id}@${rule.version}`, `${businessRule.id}@${businessRule.version}`],
+        notApplicableRules: [],
+        undeterminedRules: [],
+        evidenceIds: ["ev-1"],
+        coverageWarnings: [],
+        summary: summarizeEvaluations([evaluation, businessEvaluation], []),
+      },
+    });
+    const businessResource = scanResourceV1Schema.parse({
+      apiVersion: "v1",
+      id: "scan-1",
+      url: "https://example.com/",
+      operatorCountry: "IT",
+      targetMarkets: [{ kind: "country", countryCode: "GB" }],
+      catalogVersion: "1.3.0",
+      status: "completed",
+      phase: "completed",
+      attempt: 1,
+      createdAt: time,
+      updatedAt: time,
+      report: businessReport,
+    });
+    const view = summarizeScanResource(businessResource);
+    const row = view?.rules.find((item) => item.title.includes("aziendali"));
+    expect(row).toBeDefined();
+    expect(row?.outcome).toBe("Nessun rilievo osservato staticamente");
+    expect(row?.outcome).not.toBe(OUTCOME_LABELS.no_concern_observed);
+    expect(row?.suggestions.join(" ")).toContain("revisione legale");
+    expect(row?.suggestions.join(" ")).toContain("nessun registro è consultato");
+    expect(row?.requiresHumanReview).toBe(true);
+    expect(view?.counts.no_concern_observed).toBe(1);
+  });
   it("projects a completed resource into a prudent summary", () => {
     const view = summarizeScanResource(completedResource);
     expect(view).not.toBeNull();

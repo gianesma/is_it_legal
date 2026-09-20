@@ -78,7 +78,11 @@ dagli URL delle risorse esterne: nessun valore di cookie, nessun nome di fornito
 nessuna lettura degli script inline. Sono osservazioni additive (`html-consent`), che
 i cataloghi 1.0.0/1.1.0 non leggono e che non modificano le evidenze esistenti; il
 catalogo 1.2.0 le valuta con una baseline statica prudente, senza alcun verdetto di
-conformità o di validità del consenso.
+conformità o di validità del consenso. Sulle informazioni aziendali si registrano
+solo segnali statici di presenza (`html-business`: note legali, forma societaria,
+identificativi, indirizzo, contatti, riferimenti a registri) senza mai conservare
+valori: il catalogo 1.3.0 non esegue lookup o verifiche di autenticità e non deduce
+natura privata o non commerciale.
 Nessun corpo persistito, esecuzione JS, invio di form, autenticazione o classificazione
 di tracker/finalità. Le evidenze non stabiliscono conformità, correttezza documentale
 o validità del consenso: un banner o una coppia accetta/rifiuta osservati non provano
