@@ -39,7 +39,7 @@ export async function migrate(pool: Pool): Promise<void> {
   await inTransaction(pool, async (client) => {
     await client.query("SELECT pg_advisory_xact_lock(1935892846, 1)");
     const table = await client.query<{ present: boolean }>(
-      "SELECT to_regclass('public.schema_migrations') IS NOT NULL AS present",
+      "SELECT to_regclass(format('%I.schema_migrations', current_schema())) IS NOT NULL AS present",
     );
     const applied = table.rows[0]?.present
       ? (

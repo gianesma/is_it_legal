@@ -1,27 +1,18 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { parseTestDatabaseEnv } from "@site-compliance/shared";
-import { createPostgresPool, inTransaction } from "../src/postgres-pool.js";
+import { inTransaction } from "../src/postgres-pool.js";
 import { createPostgresScanRepository } from "../src/postgres.js";
 import { migrate, loadMigrations } from "../src/migrations.js";
 import { job, time } from "../src/testing/fixtures.js";
 import { repositoryContract } from "../src/testing/repository-contract.js";
+import { createPostgresTestSandbox } from "../src/testing/postgres-sandbox.js";
 
 // Fail closed before creating a pool. No fallback to DATABASE_URL or implicit pg environment.
-const config = parseTestDatabaseEnv(process.env);
-const admin = createPostgresPool(config);
-async function verifyTestDatabase() {
-  const result = await admin.query<{ name: string }>("SELECT current_database() AS name");
-  if (result.rows[0]?.name !== "site_compliance_scanner_test")
-    throw new Error("Test database verification failed");
-}
-async function clearSchema() {
-  await verifyTestDatabase();
-  await admin.query("DROP TABLE IF EXISTS scan_jobs");
-  await admin.query("DROP FUNCTION IF EXISTS enforce_scan_job_transition()");
-  await admin.query("DROP TABLE IF EXISTS schema_migrations");
-}
+const sandbox = createPostgresTestSandbox(process.env);
+const admin = sandbox.pool;
+const verifyTestDatabase = sandbox.verify;
+const clearSchema = sandbox.clear;
 beforeAll(async () => {
-  await clearSchema();
+  await sandbox.initialize();
   await migrate(admin);
 });
 beforeEach(async () => {
@@ -29,16 +20,12 @@ beforeEach(async () => {
   await admin.query("TRUNCATE scan_jobs");
 });
 afterAll(async () => {
-  try {
-    await clearSchema();
-  } finally {
-    await admin.end();
-  }
+  await sandbox.close();
   expect(admin.totalCount).toBe(0);
 });
 
 repositoryContract("PostgreSQL shared lifecycle contract", async () => {
-  const pool = createPostgresPool(config);
+  const pool = sandbox.createPool();
   return {
     repository: createPostgresScanRepository(pool),
     async expire() {
@@ -55,11 +42,12 @@ repositoryContract("PostgreSQL shared lifecycle contract", async () => {
 });
 
 describe("PostgreSQL storage and SQL integrity", () => {
-  it("migrates an empty database, repeats safely and serializes competing runners", async () => {
+  it("migrates an empty isolated schema, repeats safely and serializes competing runners", async () => {
     await clearSchema();
-    const second = createPostgresPool(config);
+    const second = sandbox.createPool();
     try {
-      await Promise.all([migrate(admin), migrate(second)]);
+      const outcomes = await Promise.allSettled([migrate(admin), migrate(second)]);
+      expect(outcomes.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
     } finally {
       await second.end();
     }
@@ -69,6 +57,40 @@ describe("PostgreSQL storage and SQL integrity", () => {
       before.rows,
     );
     expect(before.rows).toHaveLength(2);
+  });
+  it("rolls back all DDL and migration history when the second migration fails", async () => {
+    await clearSchema();
+    // A collision in 002, created by this test, forces a real SQL error after 001 ran.
+    await admin.query(`CREATE FUNCTION enforce_scan_job_transition() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RETURN NEW; END; $$`);
+    try {
+      await expect(migrate(admin)).rejects.toThrow(/^Database operation failed$/);
+      const tables = await admin.query(
+        "SELECT to_regclass('scan_jobs') AS jobs, to_regclass('schema_migrations') AS migrations",
+      );
+      expect(tables.rows).toEqual([{ jobs: null, migrations: null }]);
+    } finally {
+      await clearSchema();
+      await migrate(admin);
+    }
+  });
+  it("preserves jobs and migration history in an independent pre-existing schema", async () => {
+    const neighbor = createPostgresTestSandbox(process.env);
+    try {
+      await neighbor.initialize();
+      await migrate(neighbor.pool);
+      const repository = createPostgresScanRepository(neighbor.pool);
+      await repository.createJob(job("preserve-me"));
+      const history = await neighbor.pool.query("SELECT * FROM schema_migrations ORDER BY name");
+      await clearSchema();
+      await migrate(admin);
+      expect(await repository.findJob("preserve-me")).toEqual(job("preserve-me"));
+      expect(
+        (await neighbor.pool.query("SELECT * FROM schema_migrations ORDER BY name")).rows,
+      ).toEqual(history.rows);
+    } finally {
+      await neighbor.close();
+    }
   });
   it("refuses modified checksums without changing history", async () => {
     const first = (await loadMigrations())[0];
@@ -90,15 +112,13 @@ describe("PostgreSQL storage and SQL integrity", () => {
     const repository = createPostgresScanRepository(admin);
     await repository.createJob(job("a"));
     await repository.createJob(job("b"));
-    const locker = await admin.connect();
-    try {
-      await locker.query("BEGIN");
+    await inTransaction(admin, async (locker) => {
+      const first = await locker.query("SELECT pg_backend_pid() AS pid");
+      const second = await admin.query("SELECT pg_backend_pid() AS pid");
+      expect(first.rows[0]?.pid).not.toBe(second.rows[0]?.pid);
       await locker.query("SELECT id FROM scan_jobs WHERE id = $1 FOR UPDATE", ["a"]);
       expect((await repository.claimNext(time, "other-connection"))?.job.id).toBe("b");
-    } finally {
-      await locker.query("ROLLBACK");
-      locker.release();
-    }
+    });
     expect((await repository.claimNext(time, "unlocked"))?.job.id).toBe("a");
   });
   it("renews from database time and never shortens an existing lease", async () => {
@@ -118,14 +138,14 @@ describe("PostgreSQL storage and SQL integrity", () => {
     ).toEqual(before.rows);
   });
   it("persists through closing and reopening a pool", async () => {
-    const pool = createPostgresPool(config);
+    const pool = sandbox.createPool();
     try {
       await createPostgresScanRepository(pool).createJob(job());
     } finally {
       await pool.end();
     }
     expect(pool.totalCount).toBe(0);
-    const reopened = createPostgresPool(config);
+    const reopened = sandbox.createPool();
     try {
       expect(await createPostgresScanRepository(reopened).findJob("one")).toEqual(job());
     } finally {
@@ -154,6 +174,9 @@ describe("PostgreSQL storage and SQL integrity", () => {
     "report = '{}'::jsonb, public_error = '{}'::jsonb",
     "phase = 'waiting'",
     "attempt = 0",
+    "attempt = -1",
+    "status = 'unknown'",
+    "phase = 'unknown'",
     "status = 'queued'",
   ])("rejects invalid direct SQL state: %s", async (assignment) => {
     const repository = createPostgresScanRepository(admin);
@@ -183,4 +206,16 @@ describe("PostgreSQL storage and SQL integrity", () => {
       ),
     ).rejects.toMatchObject({ code: "23514" });
   });
+  it.each(["status", "phase", "attempt"] as const)(
+    "rejects SQL NULL in required column %s",
+    async (column) => {
+      const repository = createPostgresScanRepository(admin);
+      await repository.createJob(job());
+      await repository.claimNext(time, "owner");
+      // Column is a closed source-controlled allowlist, not external input.
+      await expect(
+        admin.query(`UPDATE scan_jobs SET ${column} = NULL WHERE id = $1`, ["one"]),
+      ).rejects.toMatchObject({ code: "23502" });
+    },
+  );
 });

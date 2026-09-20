@@ -71,7 +71,11 @@ export function createPostgresScanRepository(
     return inTransaction(pool, async (client) => {
       const record = await owned(client, id, token);
       if ("status" in record) return record;
-      const result = transition(record.job, mutation, timestamp(updatedAt));
+      const result = transition(
+        record.job,
+        mutation,
+        timestamp(managedScanJobSchema.shape.updatedAt.parse(updatedAt)),
+      );
       if (result.status !== "updated") return result;
       const job = result.job;
       const saved = await client.query<Record<string, unknown>>(

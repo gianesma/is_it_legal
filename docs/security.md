@@ -276,6 +276,9 @@ verificabili, credenziali server in secret store e backup/restore verificati.
 
 La suite PostgreSQL reale è separata, senza traffico Internet; richiede database
 esatto `site_compliance_scanner_test`, flag esplicito e verifica current_database()
-prima di pulire gli oggetti dedicati. Nessuna pulizia di database generici o volumi.
+e current_schema() prima di pulire gli oggetti dedicati. Ogni esecuzione crea uno
+schema con UUID e ne autorizza la pulizia solo dopo CREATE riuscito: non elimina
+tabelle pubbliche o dati preesistenti. Un setup fallito prima di CREATE non autorizza
+alcuna cancellazione. Nessuna pulizia di database generici o volumi.
 Sviluppo, test e produzione devono essere separati. Configurazione, privilegi e
 limiti del recupero sono documentati in [database.md](database.md).

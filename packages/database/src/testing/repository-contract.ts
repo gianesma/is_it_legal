@@ -144,6 +144,23 @@ export function repositoryContract(name: string, setup: () => Promise<Harness>) 
       expect(await repository.findReport("one")).toBeNull();
       expect(await repository.claimNext(time, "later")).toBeNull();
     });
+    it("rejects non-ISO mutation timestamps without changing the job", async () => {
+      await repository.createJob(job());
+      const claim = await repository.claimNext(time, "owner");
+      if (!claim) throw new Error("Missing claim");
+      for (const phase of ["collecting_evidence", "evaluating", "finalizing"] as const)
+        await repository.updatePhase("one", "owner", phase, time);
+      const before = await repository.findJob("one");
+      const invalid = "2030-01-01";
+      await expect(repository.updatePhase("one", "owner", "finalizing", invalid)).rejects.toThrow();
+      await expect(
+        repository.completeJob("one", "owner", report(claim.job), invalid),
+      ).rejects.toThrow();
+      await expect(
+        repository.failJob("one", "owner", publicScanError("timeout", "finalizing"), invalid),
+      ).rejects.toThrow();
+      expect(await repository.findJob("one")).toEqual(before);
+    });
     it("rejects invalid report links without partially saving a terminal state", async () => {
       await repository.createJob(job());
       const claim = await repository.claimNext(time, "owner");

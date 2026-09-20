@@ -3,7 +3,7 @@ import { parsePostgresEnv, parseTestDatabaseEnv } from "@site-compliance/shared"
 import { decodeJobRow, submissionFingerprint } from "./postgres-mapping.js";
 import { prepareMigrations, loadMigrations } from "./migrations.js";
 import { createPostgresPool } from "./postgres-pool.js";
-import { job, time } from "./testing/fixtures.js";
+import { job, report, time } from "./testing/fixtures.js";
 
 function row() {
   const input = job();
@@ -22,6 +22,36 @@ function row() {
   };
 }
 describe("PostgreSQL boundary offline", () => {
+  it.each(["1.0.0", "1.1.0"] as const)(
+    "reads and isolates a valid managed report with historical schema %s",
+    (schemaVersion) => {
+      const input = {
+        ...job(),
+        catalogVersion: schemaVersion,
+        status: "running" as const,
+        phase: "finalizing" as const,
+        attempt: 1,
+        startedAt: time,
+      };
+      const source = { ...report(input, "completed"), schemaVersion };
+      const saved = {
+        ...row(),
+        catalog_version: schemaVersion,
+        request_fingerprint: submissionFingerprint(input),
+        request: Object.fromEntries(Object.entries(input.request).reverse()),
+        status: "completed",
+        phase: "completed",
+        attempt: 1,
+        started_at: new Date(time),
+        finished_at: new Date(time),
+        report: Object.fromEntries(Object.entries(source).reverse()),
+      };
+      const decoded = decodeJobRow(saved);
+      expect(decoded.report).toEqual(source);
+      decoded.report?.limitations.push("changed returned copy");
+      expect(source.limitations).toEqual(["Synthetic repository fixture, no collection"]);
+    },
+  );
   it("maps dates and canonical JSON through the existing schemas without exposing ownership", () => {
     expect(decodeJobRow(row())).toEqual(job());
     const running = decodeJobRow({

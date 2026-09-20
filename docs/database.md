@@ -51,7 +51,8 @@ L'ordinamento degli ID usa COLLATE "C", coerente con il confronto della memoria.
 
 Il runner legge solo SQL distribuito con il pacchetto, nomi numerati univoci in
 ordine lessicografico, checksum SHA-256 dei byte UTF-8 esatti. `.gitattributes`
-mantiene LF nei file SQL. Registra nome/checksum/data. Un'unica transazione
+mantiene LF nei file SQL. Registra nome/checksum/data nello schema corrente
+(public nel pool runtime; schema isolato nella suite). Un'unica transazione
 comprende l'intero batch: ogni migrazione è transazionale e il fallimento annulla
 anche quelle precedenti del batch. Prima del bootstrap acquisisce
 `pg_advisory_xact_lock(1935892846, 1)`: due runner non possono intercalare DDL o
@@ -143,10 +144,13 @@ pnpm check:all       # include anche migrazioni e test sul database dedicato
 ```
 
 La suite database richiede pathname esatto `/site_compliance_scanner_test` e
-`ALLOW_TEST_DATABASE_RESET=1`; prima di pulire verifica anche current_database().
-Elimina soltanto le due tabelle e la funzione del progetto nel database dedicato,
-mai database, schemi generici o volumi. Questi oggetti del database test sono
-disposabili. Non eseguire più suite concorrenti nello stesso database test.
+`ALLOW_TEST_DATABASE_RESET=1`. Crea uno schema `scan_test_<UUID>` esclusivo, senza
+IF NOT EXISTS; il successo di CREATE è la prova di ownership necessaria alla pulizia.
+Tutti i pool della suite usano soltanto quello schema nel search_path. Prima di
+pulire verifica current_database() e current_schema(); elimina esclusivamente
+gli oggetti del proprio schema e infine lo schema stesso. Tabelle e dati preesistenti
+in public o in altre esecuzioni restano intatti, anche se l'inizializzazione fallisce.
+Il ruolo test deve poter creare schemi; questo privilegio non serve al runtime.
 Scadenze simulate tramite UPDATE controllate, senza sleep. La CI attende
 l'healthcheck del service postgres:18.6, applica migrazioni e lancia questa suite
 separatamente. Le password della CI sono esclusivamente fixture di test.
@@ -172,3 +176,53 @@ spostata qui o rimossa dal trasporto scanner.
 Prima di esporre job serviranno autorizzazione, ambito utente dell'idempotenza,
 policy di conservazione e DTO del client. Il prossimo incremento è un'API HTTP
 interna per creare e consultare job, mantenendo scansioni e connessioni nel worker.
+
+## Revisione statica del 20 settembre 2026
+
+Due difetti riprodotti/corretti senza PostgreSQL locale:
+
+- Le mutazioni PostgreSQL convertivano prima `updatedAt` con Date: una stringa
+  come `2030-01-01`, vietata dal contratto ISO e dalla memoria, diventava un timestamp
+  valido e raggiungeva UPDATE. Ora lo schema originale valida prima della conversione.
+  Tre test offline del repository con double del driver riproducevano il problema;
+  il caso è anche nella suite comportamentale comune ai due adapter.
+- Il precedente setup della suite eliminava tabelle pubbliche anche preesistenti.
+  Ora crea e pulisce soltanto il proprio schema; test offline coprono database
+  errato, CREATE fallito, cambio dello schema attivo e chiusura del pool. La suite
+  reale contiene anche una sentinella in uno schema indipendente e il rollback di
+  tutto il batch quando la seconda migrazione fallisce.
+
+Le migrazioni 001/002 restano immutate; nessuna nuova migrazione necessaria.
+L'audit non ha individuato buchi UNKNOWN nei vincoli richiesti: stato/fase/tentativo
+sono NOT NULL; presenza di report/errore e ownership/lease usano predicati IS NULL
+non annullabili; i riferimenti JSONB usano IS NOT DISTINCT FROM.
+I test SQL includono anche NULL espliciti, valori sconosciuti e tentativi negativi.
+Riferimento: [vincoli PostgreSQL](https://www.postgresql.org/docs/current/ddl-constraints.html).
+
+La CTE blocca e restituisce al massimo un ID con ordinamento esplicito; UPDATE
+aggiorna quell'ID sotto lo stesso lock e transazione. SKIP LOCKED evita attese sulle
+righe ma non sui lock di tabella: resta applicato lock_timeout. Creazione, rinnovo,
+finalizzazione e recovery non richiedono cambiamenti SQL. La nuova ownership resta
+una precondizione della porta iniettata; il worker usa randomUUID per ogni claim.
+Riferimenti: [SELECT](https://www.postgresql.org/docs/current/sql-select.html),
+[lock espliciti](https://www.postgresql.org/docs/current/explicit-locking.html).
+
+L'idempotenza è arbitrata da UNIQUE, non dalla SELECT successiva. A READ COMMITTED
+quest'ultima vede il vincitore committato; richiesta, catalogo e chiave sono
+immutabili per trigger e il repository non espone DELETE. Perciò non serve un lock
+aggiuntivo per quel confronto. Cancellazioni amministrative concorrenti non fanno
+parte del contratto; se rimuovono il vincitore prima della lettura si restituisce
+un errore operativo, senza creare duplicati. Riferimento:
+[isolamento PostgreSQL](https://www.postgresql.org/docs/current/transaction-iso.html).
+
+BEGIN, advisory lock transazionale, DDL, registro e COMMIT usano un solo client;
+ROLLBACK precede release in caso d'errore e un rollback fallito scarta la connessione.
+I test offline controllano anche errori in BEGIN, COMMIT, ROLLBACK e acquisizione.
+Un'interruzione durante COMMIT può lasciare esito incerto: si restituisce errore,
+non successo; nessun rollback può annullare un COMMIT già confermato dal server.
+Riferimenti: [transazioni PostgreSQL](https://www.postgresql.org/docs/current/tutorial-transactions.html),
+[transazioni node-postgres](https://node-postgres.com/features/transactions).
+
+La verifica statica e i double non provano locking, vincoli, DDL o durabilità reali.
+Questi controlli restano nella suite PostgreSQL/CI, non eseguita localmente durante
+la revisione. Non sono stati aggiunti servizi, dipendenze, heartbeat o scansioni.
