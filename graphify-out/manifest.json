@@ -6,8 +6,8 @@
     "semantic_hash": ""
   },
   "apps/web/next-env.d.ts": {
-    "mtime": 1789867446.4134479,
-    "seen": 1789867494.8769407,
+    "mtime": 1789919762.4866674,
+    "seen": 1789921495.5152082,
     "ast_hash": "aa94238a90e7d04b7a47ecc3145ba6a0",
     "semantic_hash": ""
   },
@@ -156,9 +156,9 @@
     "semantic_hash": ""
   },
   "packages/database/src/index.ts": {
-    "mtime": 1789841735.0919542,
-    "seen": 1789867494.8769407,
-    "ast_hash": "04c095a9ade02cb914771d9eedef7062",
+    "mtime": 1789921270.336545,
+    "seen": 1789921495.5152082,
+    "ast_hash": "d7fe8e13acf8e3272606d8c0709b13a4",
     "semantic_hash": ""
   },
   "packages/database/src/lease.test.ts": {
@@ -192,15 +192,15 @@
     "semantic_hash": ""
   },
   "packages/database/src/postgres-mapping.ts": {
-    "mtime": 1789843112.5551772,
-    "seen": 1789867494.8769407,
-    "ast_hash": "fcd9b64b26a553d6aa70b672500701fe",
+    "mtime": 1789921273.3192804,
+    "seen": 1789921495.5152082,
+    "ast_hash": "6caf9f8d2a7b73a4e43a3282cf7505a5",
     "semantic_hash": ""
   },
   "packages/database/src/postgres-pool.ts": {
-    "mtime": 1789843209.0449834,
-    "seen": 1789867494.8769407,
-    "ast_hash": "977d900ed40b944e63953ce0a5bf0458",
+    "mtime": 1789921274.8415196,
+    "seen": 1789921495.5152082,
+    "ast_hash": "e23d4036ab5eaec3540c3463672976b6",
     "semantic_hash": ""
   },
   "packages/database/src/postgres-transaction.test.ts": {
@@ -366,21 +366,21 @@
     "semantic_hash": ""
   },
   "packages/scanner-core/package.json": {
-    "mtime": 1789817217.2153566,
-    "seen": 1789867494.8769407,
-    "ast_hash": "1e2f9ad8d0720ddbe08f5cf1994e2ab5",
+    "mtime": 1789868375.8509045,
+    "seen": 1789868790.8934135,
+    "ast_hash": "18222e7486c81452bca094ea822b4633",
     "semantic_hash": ""
   },
   "packages/scanner-core/src/application/application.test.ts": {
-    "mtime": 1789843113.069391,
-    "seen": 1789867494.8769407,
-    "ast_hash": "7ef1037392291a8d7e891d6cfdea4308",
+    "mtime": 1789921374.2838233,
+    "seen": 1789921495.5152082,
+    "ast_hash": "3fc2353145568218c4d0fe021a8cc042",
     "semantic_hash": ""
   },
   "packages/scanner-core/src/application/index.ts": {
-    "mtime": 1789843113.1046154,
-    "seen": 1789867494.8769407,
-    "ast_hash": "8cf0fb1a23d5baec035164dadcf8dcd2",
+    "mtime": 1789921277.8301902,
+    "seen": 1789921495.5152082,
+    "ast_hash": "fddb5908926940c67fcf8fc3aaf70bc4",
     "semantic_hash": ""
   },
   "packages/scanner-core/src/html/boundary.test.ts": {
@@ -570,9 +570,9 @@
     "semantic_hash": ""
   },
   "packages/shared/package.json": {
-    "mtime": 1789683694.5401983,
-    "seen": 1789867494.877937,
-    "ast_hash": "ef8f5d0b932ddb462a7b28a3d24c79ed",
+    "mtime": 1789868373.4176803,
+    "seen": 1789868790.8934135,
+    "ast_hash": "d0f2175aef2b17b62ebad0c1d23c57b0",
     "semantic_hash": ""
   },
   "packages/shared/src/domain.test.ts": {
@@ -618,9 +618,9 @@
     "semantic_hash": ""
   },
   "packages/shared/src/scan-lifecycle.ts": {
-    "mtime": 1789818946.5965784,
-    "seen": 1789867494.877937,
-    "ast_hash": "a4908aa67e61c126207840aac161dd36",
+    "mtime": 1789921276.334756,
+    "seen": 1789921495.5152082,
+    "ast_hash": "62985af643491de14163abcfe191f247",
     "semantic_hash": ""
   },
   "packages/shared/src/scan-terminal.test.ts": {
@@ -762,9 +762,9 @@
     "semantic_hash": ""
   },
   "AGENTS.md": {
-    "mtime": 1789845561.5638368,
-    "seen": 1789867494.877937,
-    "ast_hash": "aaa11c9c181c7fcfc2e0fceea1f05e99",
+    "mtime": 1789921455.4418223,
+    "seen": 1789921495.5152082,
+    "ast_hash": "cb3972b6b25f6314b2d59011034c0076",
     "semantic_hash": ""
   },
   "README.md": {
@@ -774,9 +774,9 @@
     "semantic_hash": ""
   },
   "docs/architecture.md": {
-    "mtime": 1789843112.1217852,
-    "seen": 1789867494.877937,
-    "ast_hash": "7fb2bcc78356f14fde5d82bc88e9261b",
+    "mtime": 1789868777.0240834,
+    "seen": 1789868790.8934135,
+    "ast_hash": "0ae32f7dbb59d9a61512158865437e33",
     "semantic_hash": ""
   },
   "docs/compliance-model.md": {
@@ -807,6 +807,54 @@
     "mtime": 1789684632.0005622,
     "seen": 1789867494.877937,
     "ast_hash": "f5fb76f677180478cbb2b7c76a77f44a",
+    "semantic_hash": ""
+  },
+  "packages/scanner-core/src/application/http-v1.test.ts": {
+    "mtime": 1789921453.9479702,
+    "seen": 1789921495.5152082,
+    "ast_hash": "51c64f590aa7d1b2f494da75dd17d0a9",
+    "semantic_hash": ""
+  },
+  "packages/scanner-core/src/application/http-v1.ts": {
+    "mtime": 1789921279.3271186,
+    "seen": 1789921495.5152082,
+    "ast_hash": "3b97a2d893129e5c7a4fe679486bcacb",
+    "semantic_hash": ""
+  },
+  "packages/shared/src/scan-api-v1.test.ts": {
+    "mtime": 1789868660.0269651,
+    "seen": 1789868790.8934135,
+    "ast_hash": "dda060f289af7106c09a204e96844f31",
+    "semantic_hash": ""
+  },
+  "packages/shared/src/scan-api-v1.ts": {
+    "mtime": 1789868659.9941742,
+    "seen": 1789868790.8934135,
+    "ast_hash": "d74609106d7ece9861db3de1efc318ae",
+    "semantic_hash": ""
+  },
+  "docs/scan-api-v1.md": {
+    "mtime": 1789921430.01694,
+    "seen": 1789921495.5152082,
+    "ast_hash": "6506951623c4e331038a2fb4a93a008a",
+    "semantic_hash": ""
+  },
+  "packages/database/src/errors.ts": {
+    "mtime": 1789921268.8254094,
+    "seen": 1789921495.5152082,
+    "ast_hash": "34a2551dcf2744afa1bb8bc02d3cee69",
+    "semantic_hash": ""
+  },
+  "packages/database/src/postgres-errors.test.ts": {
+    "mtime": 1789921372.7912314,
+    "seen": 1789921495.5152082,
+    "ast_hash": "7f7bd64d3357d2364970190bc184de05",
+    "semantic_hash": ""
+  },
+  "packages/database/src/postgres-errors.ts": {
+    "mtime": 1789921271.8184452,
+    "seen": 1789921495.5152082,
+    "ast_hash": "c89dfc26ceb0732221d1b45e40ec22e6",
     "semantic_hash": ""
   }
 }

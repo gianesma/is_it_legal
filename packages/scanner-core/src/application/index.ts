@@ -17,6 +17,7 @@ import type {
   ScanPhase,
 } from "@site-compliance/shared";
 import type { ScanRepository, ScanClaim } from "@site-compliance/database";
+import { RepositoryUnavailableError } from "@site-compliance/database";
 import { SecureTransportError } from "../transport/contracts.js";
 import type { SecureTransportErrorCode } from "../transport/contracts.js";
 
@@ -149,8 +150,15 @@ export function createScanApplication(dependencies: {
         return result.status === "conflict"
           ? failure(publicScanError("idempotency_conflict", "waiting"))
           : { ok: true, value: { job: result.job, reused: result.status === "existing" } };
-      } catch {
-        return failure(publicScanError("internal_error", "waiting"));
+      } catch (error) {
+        return failure(
+          publicScanError(
+            error instanceof RepositoryUnavailableError
+              ? "repository_unavailable"
+              : "internal_error",
+            "waiting",
+          ),
+        );
       }
     },
     async read(id: unknown): Promise<ApplicationResult<ManagedScanJob>> {
@@ -159,8 +167,15 @@ export function createScanApplication(dependencies: {
       try {
         const job = await repository.findJob(parsed.data);
         return job ? { ok: true, value: job } : failure(publicScanError("not_found", "waiting"));
-      } catch {
-        return failure(publicScanError("internal_error", "waiting"));
+      } catch (error) {
+        return failure(
+          publicScanError(
+            error instanceof RepositoryUnavailableError
+              ? "repository_unavailable"
+              : "internal_error",
+            "waiting",
+          ),
+        );
       }
     },
     async runNext(): Promise<ApplicationResult<ManagedScanJob | null>> {

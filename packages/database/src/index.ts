@@ -5,6 +5,7 @@ import type {
   RunningScanPhase,
 } from "@site-compliance/shared";
 export { parseDatabaseEnv } from "@site-compliance/shared";
+export { RepositoryUnavailableError } from "./errors.js";
 
 export type CreateJobResult =
   { status: "created" | "existing"; job: ManagedScanJob } | { status: "conflict" };

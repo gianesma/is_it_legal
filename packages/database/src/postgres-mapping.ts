@@ -9,11 +9,13 @@ import type { ManagedScanJob } from "@site-compliance/shared";
 export class DatabaseOperationError extends Error {
   constructor(
     readonly code: "operation_failed" | "migration_history_mismatch" = "operation_failed",
+    cause?: unknown,
   ) {
     super(
       code === "migration_history_mismatch"
         ? "Migration history mismatch"
         : "Database operation failed",
+      { cause },
     );
     this.name = "DatabaseOperationError";
   }

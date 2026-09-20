@@ -136,6 +136,7 @@ export const publicScanErrorCodeSchema = z.enum([
   "timeout",
   "scan_limit",
   "internal_error",
+  "repository_unavailable",
   "unsupported_catalog",
   "idempotency_conflict",
   "not_found",
@@ -147,6 +148,7 @@ const messages = Object.freeze({
   timeout: "Il tempo disponibile per la scansione è terminato.",
   scan_limit: "È stato raggiunto un limite della scansione.",
   internal_error: "Non è stato possibile completare l'operazione.",
+  repository_unavailable: "Il servizio è temporaneamente non disponibile. Riprova più tardi.",
   unsupported_catalog: "La versione richiesta dei controlli non è disponibile.",
   idempotency_conflict: "La chiave è già associata a una richiesta diversa.",
   not_found: "La scansione richiesta non è disponibile.",
@@ -162,7 +164,8 @@ export const publicScanErrorSchema = z
   .refine(
     (error) =>
       error.message === messages[error.code] &&
-      error.retryable === ["connection_failed", "timeout"].includes(error.code),
+      error.retryable ===
+        ["connection_failed", "timeout", "repository_unavailable"].includes(error.code),
     "Invalid public error",
   );
 export function publicScanError(
@@ -173,7 +176,7 @@ export function publicScanError(
     code,
     phase,
     message: messages[code],
-    retryable: ["connection_failed", "timeout"].includes(code),
+    retryable: ["connection_failed", "timeout", "repository_unavailable"].includes(code),
   });
 }
 

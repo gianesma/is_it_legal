@@ -1,5 +1,8 @@
 # Architettura
 
+Il [contratto HTTP scansioni v1](scan-api-v1.md) definisce DTO e presenter puri
+per gli endpoint futuri. Nessuna route è attiva e nessuna API è collegata al database.
+
 ## Confini e dipendenze
 
 | Modulo       | Responsabilità                                                 | Dipendenze interne                        |

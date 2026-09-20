@@ -1,7 +1,8 @@
 import { Pool } from "pg";
 import type { PoolClient } from "pg";
 import { parsePostgresEnv } from "@site-compliance/shared";
-import { DatabaseOperationError } from "./postgres-mapping.js";
+import { RepositoryUnavailableError } from "./errors.js";
+import { mapPostgresRepositoryError } from "./postgres-errors.js";
 
 /** Caller owns the pool and must await end() in finally. No connections until first query. */
 export function createPostgresPool(input: unknown): Pool {
@@ -32,6 +33,7 @@ export async function inTransaction<T>(
   let client: PoolClient | undefined;
   let broken = false;
   try {
+    if (pool.ending || pool.ended) throw new RepositoryUnavailableError();
     client = await pool.connect();
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     const result = await action(client);
@@ -45,7 +47,7 @@ export async function inTransaction<T>(
         broken = true;
       }
     }
-    throw error instanceof DatabaseOperationError ? error : new DatabaseOperationError();
+    throw mapPostgresRepositoryError(error);
   } finally {
     client?.release(broken);
   }

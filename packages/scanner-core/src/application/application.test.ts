@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createMemoryScanRepository } from "@site-compliance/database";
+import { createMemoryScanRepository, RepositoryUnavailableError } from "@site-compliance/database";
 import { evaluateScanEvidence } from "../index.js";
 import { createScanApplication, ScanExecutionError, sanitizeScanFailure } from "./index.js";
 import type { ScanExecutor } from "./index.js";
@@ -43,6 +43,28 @@ function setup(execute: ScanExecutor = executor, clock: () => string = () => tim
   return { application, repository };
 }
 describe("asynchronous scan application", () => {
+  it.each([true, false])(
+    "preserves typed repository unavailability for submit/read: %s",
+    async (unavailable) => {
+      const { application, repository } = setup();
+      const cause = new Error("postgresql://user:secret@private/db SELECT secret");
+      const error = unavailable
+        ? new RepositoryUnavailableError(cause)
+        : new Error("Repository temporarily unavailable", { cause });
+      vi.spyOn(repository, "createJob").mockRejectedValue(error);
+      vi.spyOn(repository, "findJob").mockRejectedValue(error);
+      for (const result of [await application.submit(request), await application.read("job-1")]) {
+        expect(result).toMatchObject({
+          ok: false,
+          error: {
+            code: unavailable ? "repository_unavailable" : "internal_error",
+            retryable: unavailable,
+          },
+        });
+        expect(JSON.stringify(result)).not.toMatch(/postgresql|secret|private|SELECT|stack|cause/);
+      }
+    },
+  );
   it("handles structured ownership loss without claiming terminal persistence", async () => {
     const { repository, application } = setup();
     await application.submit(request);

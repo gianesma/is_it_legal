@@ -5,3 +5,8 @@ dist
 coverage
 pnpm-lock.yaml
 next-env.d.ts
+# Machine-local Graphify cache and intermediate extraction inputs, not published graph outputs.
+/graphify-out/cache/
+/graphify-out/.graphify_ast.json
+/graphify-out/.graphify_cached.json
+/graphify-out/.graphify_detect.json

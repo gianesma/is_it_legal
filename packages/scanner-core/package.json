@@ -4,6 +4,13 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./application/http-v1": {
+      "browser": null,
+      "node": {
+        "types": "./dist/application/http-v1.d.ts",
+        "import": "./dist/application/http-v1.js"
+      }
+    },
     "./application": {
       "browser": null,
       "node": {
