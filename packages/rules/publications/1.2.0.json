@@ -1,0 +1,28 @@
+{
+  "catalogVersion": "1.2.0",
+  "engineVersion": "1.0.0",
+  "registryVersion": "1.0.0",
+  "sha256": "8055cc11d5b413d05702946a93e83df6b44e843d3c259aecb9506d8aeab320eb",
+  "files": [
+    "packages/shared/src/domain.ts",
+    "packages/shared/src/url.ts",
+    "packages/shared/src/html.ts",
+    "packages/shared/src/site-evidence-index.ts",
+    "packages/rules/src/index.ts",
+    "packages/rules/src/catalog.ts",
+    "packages/rules/src/applicability.ts",
+    "packages/rules/src/technical.ts",
+    "packages/rules/src/engine.ts",
+    "packages/rules/src/immutable.ts",
+    "packages/rules/src/documents.ts",
+    "packages/rules/src/document-evaluation.ts",
+    "packages/scanner-core/src/index.ts",
+    "packages/scanner-core/src/html/evidence-index.ts",
+    "packages/scanner-core/src/html/policy.ts",
+    "packages/scanner-core/src/transport/contracts.ts",
+    "packages/shared/src/consent-evidence.ts",
+    "packages/rules/src/consent.ts",
+    "packages/rules/src/consent-evaluation.ts",
+    "packages/scanner-core/src/consent/index.ts"
+  ]
+}

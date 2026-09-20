@@ -3,7 +3,16 @@ export { createStaticHtmlCollector } from "./collector.js";
 export type { HtmlCollectorDependencies } from "./collector.js";
 export { parseHtmlDocument } from "./parser.js";
 export type { HtmlPageContext, ParsedHtmlPage } from "./parser.js";
-export { DOCUMENT_INDICATORS } from "./policy.js";
+export { DOCUMENT_INDICATORS, candidateFor } from "./policy.js";
+export { candidateForLink } from "./candidates.js";
+export type { CandidateLabel, DocumentCandidateMatch } from "./candidates.js";
+export {
+  CONSENT_ACTION_VOCABULARY,
+  CONSENT_HINT_ELEMENTS,
+  CONSENT_TOKENS,
+  consentActionForLabel,
+  consentTokensIn,
+} from "./consent.js";
 export { buildSiteEvidenceIndex } from "./evidence-index.js";
 export type {
   SiteEvidenceIndex,

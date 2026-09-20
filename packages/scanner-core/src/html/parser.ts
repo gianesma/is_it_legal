@@ -1,7 +1,15 @@
 import { parse, defaultTreeAdapter } from "parse5";
 import type { DefaultTreeAdapterTypes as Tree } from "parse5";
-import { HTML_COLLECTION_LIMITS as limits, htmlEvidenceSchema } from "@site-compliance/shared";
+import {
+  CONSENT_COLLECTION_LIMITS as consentLimits,
+  consentEvidenceSchema,
+  HTML_COLLECTION_LIMITS as limits,
+  htmlEvidenceSchema,
+} from "@site-compliance/shared";
 import type {
+  ConsentAction,
+  ConsentEvidence,
+  ConsentEvidenceData,
   HtmlEvidence,
   HtmlEvidenceData,
   ObservedEvidence,
@@ -11,6 +19,16 @@ import type { SecureHttpDocument } from "../transport/contracts.js";
 import { SecureHttpUrl } from "../transport/contracts.js";
 import { DEFAULT_SCAN_LIMITS } from "../security.js";
 import { documentType } from "../transport/document.js";
+import { candidateForLink } from "./candidates.js";
+import type { CandidateLabel } from "./candidates.js";
+import {
+  CONSENT_HINT_ELEMENTS,
+  consentActionForLabel,
+  consentContainerSignals,
+  consentTokensIn,
+  hasConsentTokenSignal,
+} from "./consent.js";
+import type { ConsentAttribute } from "./consent.js";
 import {
   CANDIDATE_PRIORITY,
   COMPANY_INDICATORS,
@@ -38,7 +56,11 @@ export interface DiscoveredPage {
   priority: number;
 }
 export interface ParsedHtmlPage {
+  /** Locked `html-static` records only: the published catalog reads exactly this stream. */
   evidence: HtmlEvidence[];
+  /** Additive `html-consent` records; no locked consumer reads them. */
+  consent: ConsentEvidence[];
+  page: HtmlEvidence;
   discovered: DiscoveredPage[];
   formActions: SecureHttpUrl[];
 }
@@ -114,6 +136,126 @@ function adjacent(node: Tree.Node, form: Tree.Element): boolean {
   return isElement(current) && Math.abs(siblings.indexOf(current) - siblings.indexOf(form)) === 1;
 }
 
+const CONTAINER_ELEMENTS = [
+  "article",
+  "aside",
+  "dialog",
+  "div",
+  "footer",
+  "form",
+  "header",
+  "nav",
+  "section",
+  "span",
+] as const;
+type ConsentContainerElement = Extract<
+  ConsentEvidenceData,
+  { recordType: "consent_container" }
+>["element"];
+type ConsentActionElement = Extract<
+  ConsentEvidenceData,
+  { recordType: "consent_action" }
+>["element"];
+const CONTROL_TAGS = new Set(["button", "a", "input", "select", "textarea"]);
+const CONTROL_ROLES = new Set(["button", "checkbox", "radio", "switch"]);
+const CHECKBOX_ROLES = new Set(["checkbox", "switch"]);
+const SUPPRESSED_CONTAINERS = ["template", "noscript"];
+/** Bounded scan of the raw subtree; the alt attribute is a label, never retained verbatim. */
+function imageAlt(node: Tree.Node): string | undefined {
+  if (!("childNodes" in node)) return undefined;
+  const stack: Tree.Node[] = [...node.childNodes].reverse();
+  let visited = 0;
+  while (stack.length && visited < 200) {
+    const current = stack.pop();
+    if (!current) break;
+    visited++;
+    if (isElement(current)) {
+      const alt = current.tagName === "img" ? attr(current, "alt") : undefined;
+      if (alt?.trim()) return alt.trim().slice(0, 512);
+      if (CONTROL_TAGS.has(current.tagName)) continue;
+    }
+    if ("childNodes" in current) stack.push(...[...current.childNodes].reverse());
+  }
+  return undefined;
+}
+function isControl(element: Tree.Element): boolean {
+  if (CONTROL_TAGS.has(element.tagName)) return true;
+  const role = attr(element, "role")?.toLowerCase();
+  return role !== undefined && CONTROL_ROLES.has(role);
+}
+function controlElement(element: Tree.Element): ConsentActionElement {
+  const tag = element.tagName;
+  return tag === "a" ||
+    tag === "button" ||
+    tag === "input" ||
+    tag === "select" ||
+    tag === "textarea"
+    ? tag
+    : "other";
+}
+function containerElement(element: Tree.Element): ConsentContainerElement {
+  return CONTAINER_ELEMENTS.find((tag) => tag === element.tagName) ?? "other";
+}
+/** Only elements that can load or preload an external consent component produce a hint. */
+function consentHintElement(tag: string): "script" | "iframe" | "link" | null {
+  return tag === "script" || tag === "iframe" || tag === "link" ? tag : null;
+}
+function isContainerCandidateElement(element: Tree.Element): boolean {
+  // Custom elements are hyphenated by specification; a tag signal still gates the record.
+  return containerElement(element) !== "other" || element.tagName.includes("-");
+}
+/** Visible text, then accessible name, then image alt, then an input value. */
+function controlLabel(element: Tree.Element): { raw: string; truncated: boolean } | null {
+  const text = textOf(element);
+  if (text.raw.trim()) return { raw: text.raw, truncated: text.truncated };
+  for (const name of ["aria-label", "title"]) {
+    const value = attr(element, name);
+    if (value?.trim()) return { raw: value, truncated: false };
+  }
+  const alt = imageAlt(element);
+  if (alt) return { raw: alt, truncated: false };
+  const value = element.tagName === "input" ? attr(element, "value") : undefined;
+  if (value?.trim()) return { raw: value, truncated: false };
+  return null;
+}
+/** Statically hidden subtrees are never read: only visible controls are classified. */
+function staticallyHidden(element: Tree.Element): boolean {
+  return (
+    SUPPRESSED_CONTAINERS.includes(element.tagName) ||
+    attr(element, "hidden") !== undefined ||
+    attr(element, "aria-hidden") === "true"
+  );
+}
+function visibleControls(root: Tree.Element, limit: number) {
+  const controls: Tree.Element[] = [];
+  let truncated = false;
+  const stack: Tree.Node[] = [...root.childNodes].reverse();
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node) break;
+    if (isElement(node)) {
+      if (staticallyHidden(node)) continue;
+      if (isControl(node)) {
+        if (controls.length >= limit) {
+          truncated = true;
+          continue;
+        }
+        controls.push(node);
+      }
+    }
+    if ("childNodes" in node) stack.push(...[...node.childNodes].reverse());
+  }
+  return { controls, truncated };
+}
+function hasCheckbox(controls: readonly Tree.Element[]): boolean {
+  return controls.some(
+    (control) =>
+      (control.tagName === "input" &&
+        ["checkbox", "radio"].includes((attr(control, "type") ?? "text").toLowerCase())) ||
+      CHECKBOX_ROLES.has(attr(control, "role")?.toLowerCase() ?? ""),
+  );
+}
+
 export function makeHtmlEvidence(
   context: HtmlPageContext,
   suffix: string,
@@ -130,6 +272,29 @@ export function makeHtmlEvidence(
       "Static HTML observation or candidate only; no legal assessment or browser execution.",
     collectionMethod: "automatic",
     collector: { id: "html-static", version: "1.0.0" },
+    data,
+  });
+}
+/**
+ * The additive stream: same page context, separate collector identity, so nothing the published
+ * catalog validates is extended. Observations only, never a consent validity or compliance claim.
+ */
+export function makeConsentEvidence(
+  context: HtmlPageContext,
+  suffix: string,
+  data: ConsentEvidenceData,
+  kind: ObservedEvidence["kind"] = "other",
+): ConsentEvidence {
+  return consentEvidenceSchema.parse({
+    id: `${context.pageId}:${suffix}`,
+    scanJobId: context.scanJobId,
+    kind,
+    sourceUrl: redactHtmlUrl(context.requestedUrl),
+    observedAt: context.observedAt,
+    observation:
+      "Static consent markup observation or candidate only; no legal assessment, no browser execution and no proof of valid consent.",
+    collectionMethod: "automatic",
+    collector: { id: "html-consent", version: "1.0.0" },
     data,
   });
 }
@@ -166,6 +331,178 @@ export function emptyPageData(
   };
 }
 
+interface ConsentCollection {
+  records: ConsentEvidence[];
+  containersObserved: number;
+  containersRetained: number;
+  standaloneObserved: number;
+  standaloneRetained: number;
+  truncated: boolean;
+}
+
+/**
+ * Static consent observations only: no JavaScript, no CSS, no cookie reading and no verdict.
+ * Containers must carry a consent vocabulary token and at least one visible control; nested
+ * candidates are covered by the outermost retained container. Standalone controls outside a
+ * container are reported only when the label itself names consent ("Preferenze cookie").
+ */
+function collectConsent(
+  context: HtmlPageContext,
+  elements: readonly Tree.Element[],
+): ConsentCollection {
+  const records: ConsentEvidence[] = [];
+  const candidates: { element: Tree.Element; signals: string[] }[] = [];
+  let containersObserved = 0;
+  let truncated = false;
+  for (const element of elements) {
+    if (!isContainerCandidateElement(element)) continue;
+    const signals = consentContainerSignals({
+      tagName: element.tagName,
+      role: attr(element, "role")?.toLowerCase(),
+      ariaModal: attr(element, "aria-modal")?.toLowerCase() === "true",
+      attributes: element.attrs.map((item): ConsentAttribute => ({
+        name: item.name,
+        value: item.value,
+      })),
+    });
+    if (!hasConsentTokenSignal(signals)) continue;
+    candidates.push({ element, signals });
+    // The candidate scan is statically bounded so adversarial markup cannot force quadratic work.
+    if (candidates.length > consentLimits.containerScan) {
+      truncated = true;
+      break;
+    }
+  }
+  const retained = new Set<Tree.Element>();
+  for (const candidate of candidates) {
+    if (ancestorIn(candidate.element, retained)) continue;
+    const scan = visibleControls(candidate.element, consentLimits.controlsPerContainer);
+    if (!scan.controls.length) continue;
+    containersObserved++;
+    if (retained.size >= consentLimits.containers) {
+      truncated = true;
+      continue;
+    }
+    const index = retained.size;
+    const id = `${context.pageId}:consent:${index}`;
+    retained.add(candidate.element);
+    const actions = new Set<ConsentAction>();
+    const seen = new Set<string>();
+    let actionIndex = 0;
+    for (const control of scan.controls) {
+      const label = controlLabel(control);
+      if (!label) continue;
+      const match = consentActionForLabel(label.raw);
+      if (!match) continue;
+      const safe = redactText(label.raw, limits.anchorText);
+      const key = `${match.action}\n${safe.text}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      actions.add(match.action);
+      records.push(
+        makeConsentEvidence(
+          context,
+          `consent:${index}:action:${actionIndex++}`,
+          {
+            recordType: "consent_action",
+            pageEvidenceId: context.pageId,
+            containerEvidenceId: id,
+            action: match.action,
+            element: controlElement(control),
+            label: safe.text,
+            labelTruncated: label.truncated || safe.truncated,
+            matchedTerms: match.terms.join(", "),
+            relation: linkRelation(control, context.scanOrigin),
+          },
+          "consent_banner",
+        ),
+      );
+    }
+    truncated ||= scan.truncated;
+    records.push(
+      makeConsentEvidence(
+        context,
+        `consent:${index}`,
+        {
+          recordType: "consent_container",
+          pageEvidenceId: context.pageId,
+          element: containerElement(candidate.element),
+          visible: !invisible(candidate.element),
+          signals: candidate.signals.slice(0, consentLimits.signals).join(","),
+          actions: [...actions].sort(stableCompare).join(","),
+          controlsObserved: scan.controls.length,
+          controlsRetained: seen.size,
+          hasCheckbox: hasCheckbox(scan.controls),
+          truncated: scan.truncated,
+        },
+        "consent_banner",
+      ),
+    );
+  }
+  const containersRetained = retained.size;
+  let standaloneObserved = 0;
+  let standaloneRetained = 0;
+  const standaloneSeen = new Set<string>();
+  for (const element of elements) {
+    // Hidden subtrees are never read here either: unlike a container root, no visibility is reported.
+    if (!isControl(element) || invisible(element) || ancestorIn(element, retained)) continue;
+    const label = controlLabel(element);
+    if (!label) continue;
+    // Outside a container the label itself must name consent, not only an action verb.
+    const match = consentActionForLabel(label.raw);
+    if (!match || !consentTokensIn(label.raw).length) continue;
+    const safe = redactText(label.raw, limits.anchorText);
+    const key = `${match.action}\n${safe.text}`;
+    if (standaloneSeen.has(key)) continue;
+    standaloneSeen.add(key);
+    standaloneObserved++;
+    if (standaloneRetained >= consentLimits.standaloneActions) {
+      truncated = true;
+      continue;
+    }
+    records.push(
+      makeConsentEvidence(
+        context,
+        `consent-action:${standaloneRetained++}`,
+        {
+          recordType: "consent_action",
+          pageEvidenceId: context.pageId,
+          containerEvidenceId: null,
+          action: match.action,
+          element: controlElement(element),
+          label: safe.text,
+          labelTruncated: label.truncated || safe.truncated,
+          matchedTerms: match.terms.join(", "),
+          relation: linkRelation(element, context.scanOrigin),
+        },
+        "consent_banner",
+      ),
+    );
+  }
+  return {
+    records,
+    containersObserved,
+    containersRetained,
+    standaloneObserved,
+    standaloneRetained,
+    truncated,
+  };
+}
+
+function ancestorIn(node: Tree.Node, elements: ReadonlySet<Tree.Element>): boolean {
+  let current = "parentNode" in node ? node.parentNode : null;
+  while (current) {
+    if (isElement(current) && elements.has(current)) return true;
+    current = "parentNode" in current ? current.parentNode : null;
+  }
+  return false;
+}
+function linkRelation(element: Tree.Element, scanOrigin: string): "internal" | "external" | null {
+  if (element.tagName !== "a") return null;
+  const href = resolveHtmlUrl(attr(element, "href") ?? "", scanOrigin);
+  return href ? (new URL(href).origin === scanOrigin ? "internal" : "external") : null;
+}
+
 /** Pure, bounded parser. No body, DOM or unredacted text escapes the function. */
 export function parseHtmlDocument(
   document: SecureHttpDocument,
@@ -182,6 +519,7 @@ export function parseHtmlDocument(
     bodySha256: document.bodySha256,
   };
   const evidence: HtmlEvidence[] = [];
+  const consentRecords: ConsentEvidence[] = [];
   const discovered: DiscoveredPage[] = [];
   const formActions: SecureHttpUrl[] = [];
   const finish = (
@@ -190,8 +528,11 @@ export function parseHtmlDocument(
   ): ParsedHtmlPage => {
     page.reason = reason;
     page.analysisStatus = status;
+    const pageRecord = makeHtmlEvidence(context, "", page);
     return {
-      evidence: [makeHtmlEvidence(context, "", page), ...evidence],
+      evidence: [pageRecord, ...evidence],
+      consent: consentRecords,
+      page: pageRecord,
       discovered,
       formActions,
     };
@@ -321,6 +662,11 @@ export function parseHtmlDocument(
       .filter((value): value is string => Boolean(value)),
   );
   formActions.push(...[...actionUrls].sort(stableCompare).map((url) => SecureHttpUrl.parse(url)));
+  let cookieCandidatesObserved = 0;
+  let cookieCandidatesRetained = 0;
+  let cmpHintsObserved = 0;
+  let cmpHintsRetained = 0;
+  let consentTruncated = false;
   const links: {
     node: Tree.Element;
     url: string;
@@ -328,6 +674,7 @@ export function parseHtmlDocument(
     textTruncated: boolean;
     candidate: DocumentCandidate | null;
     terms: string[];
+    labels: CandidateLabel[];
     ordinal: number;
   }[] = [];
   for (const element of elements) {
@@ -337,13 +684,24 @@ export function parseHtmlDocument(
     const url = resolveHtmlUrl(attr(element, "href") ?? "", baseUrl);
     if (!url) continue;
     const text = snippetOf(element, limits.anchorText);
+    // The locked link record keeps the locked matcher: text plus href path only.
     const candidate = candidateFor(textOf(element).raw, url);
+    // The additive stream also reads an accessible name or an image alt, so an icon-only
+    // Cookie Policy link is observed as a candidate without changing the locked records.
+    const labels: CandidateLabel[] = [{ source: "text", value: textOf(element).raw }];
+    for (const name of ["aria-label", "title"]) {
+      const value = attr(element, name);
+      if (value?.trim()) labels.push({ source: name === "title" ? "title" : "aria_label", value });
+    }
+    const alt = imageAlt(element);
+    if (alt) labels.push({ source: "image_alt", value: alt });
     links.push({
       node: element,
       url,
       text: text.text,
       textTruncated: text.truncated,
       ...candidate,
+      labels,
       ordinal: page.linksObserved,
     });
   }
@@ -386,10 +744,11 @@ export function parseHtmlDocument(
           : ancestor(link.node, "form")
             ? "form_link_not_followed"
             : navigationExclusion(link.url);
+    const redactedUrl = redactHtmlUrl(link.url);
     const record = makeHtmlEvidence(context, `link:${page.linksRetained++}`, {
       recordType: "link",
       pageEvidenceId: context.pageId,
-      url: redactHtmlUrl(link.url),
+      url: redactedUrl,
       relation: internal ? "internal" : "external",
       text: link.text,
       textTruncated: link.textTruncated,
@@ -401,6 +760,30 @@ export function parseHtmlDocument(
     });
     evidence.push(record);
     linkReferences.set(link.node, record.id);
+    const candidateMatch = candidateForLink(link.labels, link.url);
+    if (candidateMatch.candidate === "cookie") {
+      cookieCandidatesObserved++;
+      if (cookieCandidatesRetained >= consentLimits.cookieCandidates) consentTruncated = true;
+      else
+        consentRecords.push(
+          makeConsentEvidence(
+            context,
+            `cookie:${cookieCandidatesRetained++}`,
+            {
+              recordType: "cookie_policy_candidate",
+              pageEvidenceId: context.pageId,
+              linkEvidenceId: record.id,
+              url: redactedUrl,
+              relation: internal ? "internal" : "external",
+              candidate: "cookie",
+              matchedTerms: candidateMatch.terms.join(", "),
+              sources: candidateMatch.matchedSources.join(","),
+              exclusion,
+            },
+            "cookie",
+          ),
+        );
+    }
     if (!exclusion)
       discovered.push({ url: SecureHttpUrl.parse(link.url), priority: priority(link.candidate) });
   }
@@ -611,6 +994,10 @@ export function parseHtmlDocument(
       );
     }
   }
+  const consent = collectConsent(context, elements);
+  consentRecords.push(...consent.records);
+  consentTruncated ||= consent.truncated;
+
   for (const element of elements) {
     const tag = element.tagName;
     if (
@@ -638,8 +1025,9 @@ export function parseHtmlDocument(
           .map((node) => node.value)
           .join("")
       : null;
+    const resourceIndex = page.resourcesRetained++;
     evidence.push(
-      makeHtmlEvidence(context, `resource:${page.resourcesRetained++}`, {
+      makeHtmlEvidence(context, `resource:${resourceIndex}`, {
         recordType: "resource",
         pageEvidenceId: context.pageId,
         element: tag,
@@ -655,7 +1043,51 @@ export function parseHtmlDocument(
         sha256: inlineText === null ? null : sha256(inlineText),
       }),
     );
+    // Generic consent tokens in the resource URL only: inline script text is never inspected.
+    const hint = url ? consentHintElement(tag) : null;
+    if (!url || !hint || !CONSENT_HINT_ELEMENTS.includes(hint)) continue;
+    const parsedUrl = new URL(url);
+    const tokens = consentTokensIn(`${parsedUrl.hostname} ${parsedUrl.pathname}`);
+    if (!tokens.length) continue;
+    cmpHintsObserved++;
+    if (cmpHintsRetained >= consentLimits.cmpHints) {
+      consentTruncated = true;
+      continue;
+    }
+    consentRecords.push(
+      makeConsentEvidence(
+        context,
+        `cmp:${cmpHintsRetained++}`,
+        {
+          recordType: "cmp_hint",
+          pageEvidenceId: context.pageId,
+          resourceEvidenceId: `${context.pageId}:resource:${resourceIndex}`,
+          element: hint,
+          relation: parsedUrl.origin === context.scanOrigin ? "internal" : "external",
+          inline,
+          tokens: tokens.slice(0, consentLimits.tokens).join(","),
+        },
+        "other",
+      ),
+    );
   }
+  consentRecords.unshift(
+    makeConsentEvidence(context, "consent", {
+      recordType: "consent_page",
+      pageEvidenceId: context.pageId,
+      candidatesObserved: cookieCandidatesObserved,
+      candidatesRetained: cookieCandidatesRetained,
+      containersObserved: consent.containersObserved,
+      containersRetained: consent.containersRetained,
+      standaloneObserved: consent.standaloneObserved,
+      standaloneRetained: consent.standaloneRetained,
+      cmpHintsObserved,
+      cmpHintsRetained,
+      truncated: consentTruncated,
+    }),
+  );
+  // A truncated consent collection is a truncated page collection: declared, never silent.
+  page.truncated ||= consentTruncated;
   return finish(
     page.truncated
       ? "collection_truncated"

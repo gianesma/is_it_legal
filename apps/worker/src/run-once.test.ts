@@ -13,7 +13,10 @@ describe("offline asynchronous worker run-once", () => {
         status: "partial",
         phase: "completed",
         attempt: 1,
-        report: { evaluationRun: { catalogVersion: "1.1.0" } },
+        // No catalog version is declared by the fixture: the resolved default is persisted
+        // before fingerprinting and survives the queue unchanged.
+        catalogVersion: "1.2.0",
+        report: { evaluationRun: { catalogVersion: "1.2.0" } },
       },
     });
     expect(first.job.report?.evidence.some((item) => item.data.recordType === "form")).toBe(true);
@@ -28,6 +31,9 @@ describe("offline asynchronous worker run-once", () => {
         .filter((item) => item.ruleId.startsWith("document."))
         .every((item) => item.outcome === "no_concern_observed"),
     ).toBe(true);
+    expect(
+      first.job.report?.evaluations.filter((item) => item.ruleId.startsWith("consent.")),
+    ).toHaveLength(4);
     expect(await runLocalQueueFixture()).toEqual(first);
   });
   it("refuses arbitrary targets without a network fallback", async () => {

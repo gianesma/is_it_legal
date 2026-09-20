@@ -1,6 +1,6 @@
 import {
+  consentCollectionEvidenceSchema,
   HTML_COLLECTION_LIMITS,
-  htmlCollectionEvidenceSchema,
   observedEvidenceSchema,
   scanJobSchema,
 } from "@site-compliance/shared";
@@ -27,6 +27,8 @@ const limitations = [
   "Static HTML only: no JavaScript, CSS, subresources, cookies or form submissions; no legal assessment.",
   "Candidates are keyword observations, not verified documents. Same-origin bounded traversal is not full-site coverage.",
   "Queries are never followed. Paths/text are minimized; redaction cannot guarantee removal of every personal name or identifying hostname.",
+  "Consent containers and controls are static markup hints, not runtime behaviour: a banner or a choice observed here proves neither valid consent nor a violation, and a static absence proves nothing.",
+  "Inline scripts are never inspected and the transport retains no cookie header, so CMP hints come from external resource URLs only and no Set-Cookie presence or count is collected.",
 ];
 
 export function createStaticHtmlCollector(
@@ -158,15 +160,15 @@ export function createStaticHtmlCollector(
           scanOrigin ??= new URL(finalHref).origin;
           visited.add(finalHref);
           queue.delete(finalHref);
-          evidence.push(...parsed.evidence);
+          evidence.push(...parsed.evidence, ...parsed.consent);
           for (const action of parsed.formActions) {
             formActions.add(action.href);
             queue.delete(action.href);
           }
           observed++;
           if (
-            parsed.evidence[0]?.data.recordType === "page" &&
-            parsed.evidence[0].data.analysisStatus !== "complete"
+            parsed.page.data.recordType === "page" &&
+            parsed.page.data.analysisStatus !== "complete"
           )
             partial = true;
           enqueue(parsed.discovered);
@@ -220,7 +222,7 @@ export function createStaticHtmlCollector(
         }),
       );
       return {
-        evidence: htmlCollectionEvidenceSchema.parse(evidence),
+        evidence: consentCollectionEvidenceSchema.parse(evidence),
         coverage: "partial",
         limitations: [
           ...limitations,

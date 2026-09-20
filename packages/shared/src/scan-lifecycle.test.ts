@@ -45,7 +45,7 @@ describe("additive scheduling contracts", () => {
         ...input,
         targetMarkets: [...input.targetMarkets].reverse(),
         siteContext: { ...input.siteContext, declaredProcessing: ["contact_forms", "analytics"] },
-        catalogVersion: "1.1.0",
+        catalogVersion: "1.2.0",
       }),
     );
     expect(JSON.stringify(input)).toBe(before);
@@ -107,7 +107,7 @@ describe("additive scheduling contracts", () => {
       status: "queued",
       phase: "waiting",
       attempt: 0,
-      catalogVersion: "1.1.0",
+      catalogVersion: "1.2.0",
     });
     expect(
       managedScanJobSchema.parse({

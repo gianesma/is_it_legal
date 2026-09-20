@@ -85,10 +85,23 @@ export function summarizeScanResource(resource: ScanResourceV1): ScanSummaryView
     const rule = rules.get(evaluation.ruleId);
     const suggestions = new Set<string>(suggestionsByEvaluation.get(evaluation.id) ?? []);
     if (rule?.suggestedCorrection) suggestions.add(rule.suggestedCorrection);
+    // Static consent coverage is never a clearance: a banner/CMP absent from static markup
+    // says nothing about JavaScript, traffic or real cookies, so the row must not read as
+    // "all clear". The catalog outcome itself is unchanged; only the presentation is prudent.
+    const staticAbsenceOnly =
+      evaluation.ruleId.startsWith("consent.") &&
+      evaluation.ruleId.endsWith("consent-interface-review") &&
+      evaluation.outcome === "no_concern_observed";
+    if (staticAbsenceOnly)
+      suggestions.add(
+        "Copertura limitata al markup statico: JavaScript, traffico di rete e cookie reali non sono stati osservati. L'assenza statica di un banner non prova l'assenza di cookie non essenziali; è necessaria una verifica dinamica prima di ogni conclusione.",
+      );
     return {
       title: rule?.title ?? evaluation.ruleId,
       jurisdiction: evaluation.jurisdiction.name,
-      outcome: OUTCOME_LABELS[evaluation.outcome] ?? evaluation.outcome,
+      outcome: staticAbsenceOnly
+        ? "Nessun banner/CMP osservato staticamente"
+        : (OUTCOME_LABELS[evaluation.outcome] ?? evaluation.outcome),
       risk: evaluation.risk !== null ? (RISK_LABELS[evaluation.risk] ?? evaluation.risk) : null,
       confidence: CONFIDENCE_LABELS[evaluation.confidence] ?? evaluation.confidence,
       requiresHumanReview: evaluation.requiresHumanReview,

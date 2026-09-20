@@ -56,7 +56,8 @@ export function deriveScanTerminalStatus(input: unknown): "completed" | "partial
   return report.job.status === "partial" || incomplete ? "partial" : "completed";
 }
 
-export const supportedCatalogSchema = z.enum(["1.0.0", "1.1.0"]);
+/** 1.2.0 is the additive consent catalog; 1.0.0/1.1.0 remain for explicit historical replay. */
+export const supportedCatalogSchema = z.enum(["1.0.0", "1.1.0", "1.2.0"]);
 export const opaqueJobIdSchema = z
   .string()
   .min(1)
@@ -115,7 +116,9 @@ export const canonicalScanRequestSchema = scanRequestSchema
 export const scanSubmissionSchema = z
   .object({
     ...scanRequestSchema.shape,
-    catalogVersion: supportedCatalogSchema.default("1.1.0"),
+    // Resolved here, before job creation: the persisted version stays stable across
+    // queueing, replay and future catalog updates, and participates in the canonical key.
+    catalogVersion: supportedCatalogSchema.default("1.2.0"),
     idempotencyKey: idempotencyKeySchema.optional(),
     clientScopeHash: clientScopeHashSchema.optional(),
   })

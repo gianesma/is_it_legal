@@ -16,7 +16,11 @@ import {
   SCAN_CLIENT_COOKIE_MAX_AGE_SECONDS,
   SCAN_CLIENT_COOKIE_NAME,
 } from "./scan-api";
-import { createScanApiComposition, createScanApiGate } from "./compose";
+import {
+  createRealScanApiEntry,
+  createScanApiGate,
+  createSharedScanApiComposition,
+} from "./compose";
 
 vi.mock("@site-compliance/database/postgres", () => ({
   createPostgresPool: vi.fn(),
@@ -509,23 +513,22 @@ describe("postgres isolation", () => {
   });
 
   it("returns null without touching PostgreSQL when not configured", async () => {
-    const load = createScanApiComposition({ env: () => ({}) });
-    await expect(load()).resolves.toBeNull();
+    const composition = createSharedScanApiComposition({
+      env: () => ({}),
+      createEntry: createRealScanApiEntry(() => ({})),
+    });
+    await expect(composition.loadApplication()).resolves.toBeNull();
     expect(postgresPoolMock).not.toHaveBeenCalled();
   });
 
   it("reports composition failures as unavailability, never as exceptions", async () => {
-    const load = createScanApiComposition({
-      env: () => ({
-        DATABASE_URL:
-          "postgresql://scanner_dev:development_only@localhost:5432/site_compliance_scanner_dev",
-        DATABASE_SSL: "disable",
-        SCAN_LEASE_MS: "120000",
-      }),
-      loadPostgres: vi.fn(async () => {
+    const composition = createSharedScanApiComposition({
+      env: () => ({}),
+      createEntry: async () => {
         throw new Error("driver unavailable");
-      }),
+      },
     });
-    await expect(load()).resolves.toBeNull();
+    await expect(composition.loadApplication()).resolves.toBeNull();
+    await expect(composition.loadApplication()).resolves.toBeNull();
   });
 });

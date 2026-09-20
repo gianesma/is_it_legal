@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createStaticHtmlCollector } from "@site-compliance/scanner-core/html";
-import { evaluateScanEvidence } from "@site-compliance/scanner-core";
+import { evaluateConsentScanEvidence } from "@site-compliance/scanner-core/consent";
 import { redactTransportUrl, SecureTransportError } from "@site-compliance/scanner-core/transport";
 import type { SecureHttpTransport } from "@site-compliance/scanner-core/transport";
 import type { ScanJob } from "@site-compliance/shared";
@@ -8,7 +8,7 @@ import type { ScanJob } from "@site-compliance/shared";
 /** Fixed local transport fixture, never a network client or a CLI-supplied scan. */
 export async function collectLocalHtmlFixture(
   job?: ScanJob,
-  clock: () => string = () => "2026-09-19T09:00:00Z",
+  clock: () => string = () => "2026-09-20T09:00:00Z",
 ) {
   const timestamp = clock();
   const pages = new Map([
@@ -79,11 +79,11 @@ export async function collectLocalHtmlFixture(
   );
 }
 
-/** Evaluates the same local HTML evidence through the real public orchestration API. */
+/** Evaluates the same local HTML evidence through the catalog 1.2.0 orchestration. */
 export async function evaluateLocalHtmlFixture() {
   const collected = await collectLocalHtmlFixture();
-  const timestamp = "2026-09-19T09:00:00Z";
-  return evaluateScanEvidence({
+  const timestamp = "2026-09-20T09:00:00Z";
+  return evaluateConsentScanEvidence({
     job: {
       id: "local-html-fixture",
       status: "partial",

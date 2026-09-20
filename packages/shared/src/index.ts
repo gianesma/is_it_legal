@@ -2,6 +2,7 @@ export * from "./domain.js";
 export * from "./url.js";
 export * from "./env.js";
 export * from "./html.js";
+export * from "./consent-evidence.js";
 export * from "./site-evidence-index.js";
 export * from "./scan-lifecycle.js";
 

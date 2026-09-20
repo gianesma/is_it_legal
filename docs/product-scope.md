@@ -72,9 +72,18 @@ sono esclusi. La selezione è deliberatamente incompleta e riproducibile.
 
 Si osservano metadati di pagina, link, form e associazioni checkbox/label,
 indicatori aziendali mascherati, riferimenti statici e hash di script inline.
+Sul consenso si registrano solo candidati Cookie Policy, contenitori statici, azioni
+distinguibili (accetta, rifiuta, preferenze, chiudi) e indicatori generici ricavati
+dagli URL delle risorse esterne: nessun valore di cookie, nessun nome di fornitore e
+nessuna lettura degli script inline. Sono osservazioni additive (`html-consent`), che
+i cataloghi 1.0.0/1.1.0 non leggono e che non modificano le evidenze esistenti; il
+catalogo 1.2.0 le valuta con una baseline statica prudente, senza alcun verdetto di
+conformità o di validità del consenso.
 Nessun corpo persistito, esecuzione JS, invio di form, autenticazione o classificazione
 di tracker/finalità. Le evidenze non stabiliscono conformità, correttezza documentale
-o validità del consenso. L'MVP resta completamente senza AI a runtime.
+o validità del consenso: un banner o una coppia accetta/rifiuta osservati non provano
+un consenso valido e un'assenza statica non prova un'assenza reale. L'MVP resta
+completamente senza AI a runtime.
 
 ## Ciclo di vita asincrono locale
 

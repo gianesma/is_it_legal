@@ -17,10 +17,13 @@ describe("HTTP scan v1 schemas", () => {
   it("reuses canonical requests and supported catalog defaults", () => {
     expect(createScanBodyV1Schema.parse(body)).toEqual({
       request: { ...body, url: "https://example.com/" },
-      catalogVersion: "1.1.0",
+      catalogVersion: "1.2.0",
     });
     expect(createScanBodyV1Schema.parse({ ...body, catalogVersion: "1.0.0" }).catalogVersion).toBe(
       "1.0.0",
+    );
+    expect(createScanBodyV1Schema.parse({ ...body, catalogVersion: "1.1.0" }).catalogVersion).toBe(
+      "1.1.0",
     );
   });
   it.each([

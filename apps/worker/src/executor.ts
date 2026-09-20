@@ -1,8 +1,8 @@
-import { evaluateScanEvidence } from "@site-compliance/scanner-core";
 import { createStaticHtmlCollector } from "@site-compliance/scanner-core/html";
 import { createSecureHttpTransport } from "@site-compliance/scanner-core/transport";
 import type { ScanExecutor } from "@site-compliance/scanner-core/application";
 import type { ScanJob } from "@site-compliance/shared";
+import { evaluateCollectedEvidence } from "./evaluate.js";
 
 /** One secure transport session per scan: every SSRF budget applies per session. */
 export function createScanExecutor(clock: () => string): ScanExecutor {
@@ -25,7 +25,7 @@ export function createScanExecutor(clock: () => string): ScanExecutor {
         context.signal ?? new AbortController().signal,
       );
       await context.onPhase("evaluating");
-      return evaluateScanEvidence({
+      return evaluateCollectedEvidence({
         job: {
           ...job,
           status: collected.coverage === "complete" ? "completed" : "partial",

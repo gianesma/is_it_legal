@@ -4,14 +4,26 @@ import { evaluateLocalFixture } from "./fixture.js";
 import { collectLocalHtmlFixture, evaluateLocalHtmlFixture } from "./html-fixture.js";
 
 describe("offline worker integration", () => {
-  it("evaluates four separate EU/GB documentary baselines through the offline HTML flow", async () => {
+  it("evaluates documentary and consent baselines through the offline HTML flow", async () => {
     const report = await evaluateLocalHtmlFixture();
     expect(scanReportSchema.parse(report)).toEqual(report);
-    expect(report.evaluationRun?.catalogVersion).toBe("1.1.0");
+    expect(report.evaluationRun?.catalogVersion).toBe("1.2.0");
     const documents = report.evaluations.filter((item) => item.ruleId.startsWith("document."));
     expect(documents).toHaveLength(4);
     expect(
       documents.every((item) => item.outcome === "no_concern_observed" && item.requiresHumanReview),
+    ).toBe(true);
+    const consent = report.evaluations.filter((item) => item.ruleId.startsWith("consent."));
+    expect(consent).toHaveLength(4);
+    expect(
+      consent
+        .filter((item) => item.ruleId.endsWith("cookie-policy-findability"))
+        .every((item) => item.outcome === "potential_concern" && item.requiresHumanReview),
+    ).toBe(true);
+    expect(
+      consent
+        .filter((item) => item.ruleId.endsWith("consent-interface-review"))
+        .every((item) => item.outcome === "no_concern_observed" && item.risk === "none_detected"),
     ).toBe(true);
     expect(await evaluateLocalHtmlFixture()).toEqual(report);
   });

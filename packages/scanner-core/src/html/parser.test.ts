@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  CONSENT_COLLECTION_LIMITS as consentLimits,
+  consentEvidenceSchema,
   HTML_COLLECTION_LIMITS as limits,
   htmlEvidenceSchema,
   observedEvidenceSchema,
 } from "@site-compliance/shared";
-import type { HtmlEvidenceData } from "@site-compliance/shared";
+import type { ConsentEvidenceData, HtmlEvidenceData } from "@site-compliance/shared";
 import { SecureHttpUrl } from "../transport/contracts.js";
 import type { SecureHttpDocument } from "../transport/contracts.js";
 import { parseHtmlDocument } from "./parser.js";
@@ -46,6 +48,17 @@ function records<T extends HtmlEvidenceData["recordType"]>(
       (item): item is Extract<HtmlEvidenceData, { recordType: T }> => item.recordType === kind,
     );
 }
+/** The additive stream is projected separately: no locked record type can reach it. */
+function consentRecords<T extends ConsentEvidenceData["recordType"]>(
+  result: ReturnType<typeof parse>,
+  kind: T,
+) {
+  return result.consent
+    .map((item) => item.data)
+    .filter(
+      (item): item is Extract<ConsentEvidenceData, { recordType: T }> => item.recordType === kind,
+    );
+}
 
 describe("bounded pure HTML parsing", () => {
   it("produces valid existing evidence plus versioned HTML payloads", () => {
@@ -61,6 +74,13 @@ describe("bounded pure HTML parsing", () => {
       expect(htmlEvidenceSchema.safeParse(item).success).toBe(true);
       expect(observedEvidenceSchema.safeParse(item).success).toBe(true);
     }
+    // The additive stream is valid ObservedEvidence that the locked schema rejects by collector id.
+    for (const item of result.consent) {
+      expect(consentEvidenceSchema.safeParse(item).success).toBe(true);
+      expect(observedEvidenceSchema.safeParse(item).success).toBe(true);
+      expect(htmlEvidenceSchema.safeParse(item).success).toBe(false);
+    }
+    expect(result.page.id).toBe(result.evidence[0]?.id);
     expect(parse(html('<a href="/privacy">Informativa privacy</a>'))).toEqual(result);
   });
   it("explicitly reports malformed HTML recovery", () => {
@@ -329,6 +349,47 @@ describe("bounded pure HTML parsing", () => {
     expect(records(fields, "form")[0]).toMatchObject({
       fieldsObserved: 51,
       fieldsRetained: 50,
+      truncated: true,
+    });
+  });
+  it("bounds consent candidates, retained containers and standalone actions", () => {
+    const banner = (index: number) =>
+      `<div id="cookie-banner-${index}"><button>Accetta</button></div>`;
+    const containers = parse(
+      html(
+        Array.from({ length: consentLimits.containerScan + 5 }, (_, index) => banner(index)).join(
+          "",
+        ),
+      ),
+    );
+    // The locked page record carries no consent counter; the summary record declares the bound.
+    expect(records(containers, "page")[0]).toMatchObject({
+      truncated: true,
+      analysisStatus: "partial",
+    });
+    expect(consentRecords(containers, "consent_page")[0]).toMatchObject({
+      containersObserved: consentLimits.containerScan + 1,
+      containersRetained: consentLimits.containers,
+      truncated: true,
+    });
+    expect(consentRecords(containers, "consent_container")).toHaveLength(consentLimits.containers);
+    expect(consentRecords(containers, "consent_action")).toHaveLength(consentLimits.containers);
+    // Distinct labels: identical controls are deduplicated to a single observation.
+    const standalone = parse(
+      html(
+        Array.from(
+          { length: consentLimits.standaloneActions + 5 },
+          (_, index) => `<button>Accetta tutti i cookie ${index}</button>`,
+        ).join(""),
+      ),
+    );
+    expect(consentRecords(standalone, "consent_action")).toHaveLength(
+      consentLimits.standaloneActions,
+    );
+    expect(consentRecords(standalone, "consent_page")[0]).toMatchObject({
+      containersObserved: 0,
+      standaloneObserved: consentLimits.standaloneActions + 5,
+      standaloneRetained: consentLimits.standaloneActions,
       truncated: true,
     });
   });

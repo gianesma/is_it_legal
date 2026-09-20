@@ -52,7 +52,7 @@ if (env.WORKER_RUN_DAEMON || env.SCAN_REPOSITORY === "postgresql") {
       htmlFixture: {
         catalogVersion: htmlFixture.evaluationRun?.catalogVersion,
         evaluations: htmlFixture.evaluations
-          .filter((item) => item.ruleId.startsWith("document."))
+          .filter((item) => /^(document|consent)\./.test(item.ruleId))
           .map((item) => ({ ruleId: item.ruleId, outcome: item.outcome })),
         evaluationSummary: htmlFixture.evaluationRun?.summary,
         evidenceCount: htmlFixture.evidence.length,

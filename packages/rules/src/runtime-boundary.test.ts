@@ -5,6 +5,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { technicalCatalog, ENGINE_VERSION, JURISDICTION_REGISTRY_VERSION } from "./index.js";
 import { DOCUMENT_CATALOG_VERSION } from "./documents.js";
+import { CONSENT_CATALOG_VERSION } from "./consent.js";
 
 const root = new URL("../../../", import.meta.url);
 const runtimeFiles = readdirSync(new URL("packages/rules/src/", root)).filter(
@@ -40,6 +41,47 @@ describe("runtime and publication boundaries", () => {
         hash.update(`${file}\n`);
         hash.update(readFileSync(new URL(file, root), "utf8").replaceAll("\r\n", "\n"));
         if (mutate && file === "packages/rules/src/document-evaluation.ts")
+          hash.update("changed semantics");
+      }
+      return hash.digest("hex");
+    };
+    expect(digest(false), "Published semantics changed: create a new reviewed version").toBe(
+      publication.sha256,
+    );
+    expect(digest(true)).not.toBe(publication.sha256);
+  });
+  it("locks the additive consent publication and detects a silent source mutation", () => {
+    const publication: {
+      catalogVersion: string;
+      engineVersion: string;
+      registryVersion: string;
+      sha256: string;
+      files: string[];
+    } = JSON.parse(readFileSync(new URL("packages/rules/publications/1.2.0.json", root), "utf8"));
+    expect(publication.catalogVersion).toBe(CONSENT_CATALOG_VERSION);
+    expect(publication.engineVersion).toBe(ENGINE_VERSION);
+    expect(publication.registryVersion).toBe(JURISDICTION_REGISTRY_VERSION);
+    expect(publication.files).toEqual(
+      expect.arrayContaining([
+        "packages/rules/src/consent.ts",
+        "packages/rules/src/consent-evaluation.ts",
+        "packages/rules/src/documents.ts",
+        "packages/shared/src/consent-evidence.ts",
+        "packages/shared/src/domain.ts",
+        "packages/scanner-core/src/consent/index.ts",
+      ]),
+    );
+    // The 1.1.0 surface is a byte-identical prefix: the previous lock keeps holding.
+    const previous: { files: string[] } = JSON.parse(
+      readFileSync(new URL("packages/rules/publications/1.1.0.json", root), "utf8"),
+    );
+    for (const file of previous.files) expect(publication.files).toContain(file);
+    const digest = (mutate: boolean) => {
+      const hash = createHash("sha256");
+      for (const file of publication.files) {
+        hash.update(`${file}\n`);
+        hash.update(readFileSync(new URL(file, root), "utf8").replaceAll("\r\n", "\n"));
+        if (mutate && file === "packages/rules/src/consent-evaluation.ts")
           hash.update("changed semantics");
       }
       return hash.digest("hex");

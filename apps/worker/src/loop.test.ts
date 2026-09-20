@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { managedScanJobSchema } from "@site-compliance/shared";
 import type { ManagedScanJob, ScanRequest } from "@site-compliance/shared";
 import { createMemoryScanRepository } from "@site-compliance/database";
-import { evaluateScanEvidence } from "@site-compliance/scanner-core";
+import type { ScanReport } from "@site-compliance/shared";
+import { evaluateCollectedEvidence } from "./evaluate.js";
 import { ScanExecutionError } from "@site-compliance/scanner-core/application";
 import type { ScanExecutor } from "@site-compliance/scanner-core/application";
 import { runWorkerLoop } from "./loop.js";
@@ -33,8 +34,8 @@ function reportFor(context: {
   createdAt: string;
   startedAt: string;
   catalogVersion: ManagedScanJob["catalogVersion"];
-}): ReturnType<typeof evaluateScanEvidence> {
-  return evaluateScanEvidence({
+}): ScanReport {
+  return evaluateCollectedEvidence({
     job: {
       id: context.jobId,
       request: context.request,

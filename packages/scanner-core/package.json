@@ -35,6 +35,13 @@
       "node": {
         "import": "./dist/html/index.js"
       }
+    },
+    "./consent": {
+      "types": "./dist/consent/index.d.ts",
+      "browser": null,
+      "node": {
+        "import": "./dist/consent/index.js"
+      }
     }
   },
   "files": [

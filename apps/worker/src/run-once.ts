@@ -4,8 +4,8 @@ import {
   ScanExecutionError,
 } from "@site-compliance/scanner-core/application";
 import type { ScanExecutor } from "@site-compliance/scanner-core/application";
-import { evaluateScanEvidence } from "@site-compliance/scanner-core";
 import { collectLocalHtmlFixture } from "./html-fixture.js";
+import { evaluateCollectedEvidence } from "./evaluate.js";
 
 /** Fixed offline pages only. Unknown input never falls back to a real scanner. */
 export function createOfflineFixtureExecutor(clock: () => string): ScanExecutor {
@@ -23,7 +23,7 @@ export function createOfflineFixtureExecutor(clock: () => string): ScanExecutor 
       };
       const collected = await collectLocalHtmlFixture(job, clock);
       await context.onPhase("evaluating");
-      return evaluateScanEvidence({
+      return evaluateCollectedEvidence({
         job: {
           ...job,
           status: collected.coverage === "complete" ? "completed" : "partial",
@@ -38,9 +38,11 @@ export function createOfflineFixtureExecutor(clock: () => string): ScanExecutor 
   };
 }
 
-/** Demonstration queue in one process; no polling, CLI input, persistence or real network. */
+/** Demonstration queue in one process; no polling, CLI input, persistence or real network.
+ * The submission declares no catalog version: the resolved default 1.2.0 must survive
+ * queueing, fingerprinting and execution exactly like an explicit version. */
 export async function runLocalQueueFixture() {
-  const clock = () => "2026-09-19T09:00:00Z";
+  const clock = () => "2026-09-20T09:00:00Z";
   const repository = createMemoryScanRepository();
   const application = createScanApplication({
     repository,
@@ -53,7 +55,6 @@ export async function runLocalQueueFixture() {
     url: "https://example.com/",
     operatorCountry: "IT",
     targetMarkets: [{ kind: "country", countryCode: "GB" }],
-    catalogVersion: "1.1.0",
     idempotencyKey: "offline-demo",
   });
   if (!submitted.ok) throw new Error("Offline queue submission failed");

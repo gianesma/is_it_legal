@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMemoryScanRepository, RepositoryUnavailableError } from "@site-compliance/database";
+import type { ObservedEvidence, ScanJob } from "@site-compliance/shared";
 import { evaluateScanEvidence } from "../index.js";
+import { evaluateConsentScanEvidence } from "../consent/index.js";
 import { createScanApplication, ScanExecutionError, sanitizeScanFailure } from "./index.js";
 import type { ScanExecutor } from "./index.js";
 import { SecureTransportError } from "../transport/contracts.js";
@@ -15,7 +17,12 @@ const executor: ScanExecutor = {
   async execute(input, context) {
     await context.onPhase("collecting_evidence");
     await context.onPhase("evaluating");
-    return evaluateScanEvidence({
+    // Same version dispatch as the real worker: historical catalogs stay on the pinned entry.
+    const base: {
+      job: ScanJob;
+      evidence: readonly ObservedEvidence[];
+      evaluatedAt: string;
+    } = {
       job: {
         id: context.jobId,
         request: input,
@@ -26,8 +33,10 @@ const executor: ScanExecutor = {
       },
       evidence: [],
       evaluatedAt: time,
-      catalogVersion: context.catalogVersion,
-    });
+    };
+    return context.catalogVersion === "1.2.0"
+      ? evaluateConsentScanEvidence(base)
+      : evaluateScanEvidence({ ...base, catalogVersion: context.catalogVersion });
   },
 };
 function setup(execute: ScanExecutor = executor, clock: () => string = () => time) {
@@ -177,7 +186,7 @@ describe("asynchronous scan application", () => {
           attempt: 0,
           phase: "waiting",
           status: "queued",
-          catalogVersion: "1.1.0",
+          catalogVersion: "1.2.0",
         },
       },
     });
@@ -206,7 +215,7 @@ describe("asynchronous scan application", () => {
         ...request,
         idempotencyKey: "same",
         targetMarkets: [...request.targetMarkets, ...request.targetMarkets],
-        catalogVersion: "1.1.0",
+        catalogVersion: "1.2.0",
       }),
     ]);
     expect(results).toMatchObject([
@@ -256,7 +265,7 @@ describe("asynchronous scan application", () => {
     expect(await setup({ execute }).application.runNext()).toEqual({ ok: true, value: null });
     expect(execute).not.toHaveBeenCalled();
   });
-  it.each(["1.0.0", "1.1.0"] as const)(
+  it.each(["1.0.0", "1.1.0", "1.2.0"] as const)(
     "pins catalog %s and persists the entire report before exposing completion",
     async (catalogVersion) => {
       const { application, repository } = setup();

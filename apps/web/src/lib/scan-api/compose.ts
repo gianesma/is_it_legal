@@ -3,37 +3,88 @@ import { parsePostgresEnv, parseWebEnv } from "@site-compliance/shared";
 import type { ScanRepository } from "@site-compliance/database";
 import type { ScanApiApplication, ScanApiGate } from "./scan-api";
 
-/** Structural seam only; the real module is loaded lazily so pg never enters the import graph. */
-export interface ScanApiPostgresModule {
-  createPostgresPool(config: unknown): { end(): Promise<void> };
-  createPostgresScanRepository(
-    pool: { end(): Promise<void> },
-    options?: { leaseMs?: number },
-  ): ScanRepository;
+/** A fully initialized shared entry: one pool and one repository per web process. */
+export interface ScanApiPoolEntry {
+  application: ScanApiApplication;
+  dispose(): Promise<void>;
 }
 
-export interface ScanApiCompositionDeps {
+declare global {
+  // Survives Next.js hot reload in development; never holds credentials or connection state.
+  var scanApiCompositionState: { entry: Promise<ScanApiPoolEntry> | undefined } | undefined;
+}
+
+export interface SharedScanApiDependencies {
   env(): unknown;
-  loadPostgres(): Promise<ScanApiPostgresModule>;
+  /** Built lazily, at most once per process until a failure or an explicit dispose. */
+  createEntry(): Promise<ScanApiPoolEntry>;
 }
 
-/** Repository composition for submit/read only; lazy, never at import time. */
-export function createScanApiComposition(deps: Partial<ScanApiCompositionDeps> = {}) {
-  const readEnv = deps.env ?? (() => process.env);
-  const loadPostgres = deps.loadPostgres ?? (() => import("@site-compliance/database/postgres"));
-  return async function loadScanApiApplication(): Promise<ScanApiApplication | null> {
-    let config;
+function globalState(): { entry: Promise<ScanApiPoolEntry> | undefined } {
+  const existing = globalThis.scanApiCompositionState;
+  if (existing) return existing;
+  const created = { entry: undefined };
+  globalThis.scanApiCompositionState = created;
+  return created;
+}
+
+/**
+ * Lazy shared composition: the first enabled request initializes exactly one pool;
+ * concurrent requests share the same promise; failures clear the state for a retry.
+ */
+export function createSharedScanApiComposition(deps: SharedScanApiDependencies) {
+  const state = globalState();
+  return {
+    async loadApplication(): Promise<ScanApiApplication | null> {
+      let entry = state.entry;
+      if (!entry) {
+        entry = deps.createEntry().then(
+          (built) => {
+            // Stabilize: later consumers await the resolved entry, never the failed attempt.
+            // Never overwrite a newer entry created after an explicit dispose.
+            if (state.entry === entry) state.entry = Promise.resolve(built);
+            return built;
+          },
+          (error) => {
+            if (state.entry === entry) state.entry = undefined;
+            throw error;
+          },
+        );
+        state.entry = entry;
+      }
+      try {
+        const built = await entry;
+        return built.application;
+      } catch {
+        // Failure is reported as 503 by the handlers, never as an exception or a cause.
+        return null;
+      }
+    },
+    /** Idempotent, test/shutdown only. Never invoked per request. */
+    async dispose(): Promise<void> {
+      const entry = state.entry;
+      state.entry = undefined;
+      if (!entry) return;
+      const built = await entry.catch(() => undefined);
+      await built?.dispose().catch(() => undefined);
+    },
+  };
+}
+
+/** Real entry: dynamic imports keep pg out of the module graph; nothing connects at import time. */
+export function createRealScanApiEntry(env: () => unknown): () => Promise<ScanApiPoolEntry> {
+  return async () => {
+    const config = parsePostgresEnv(env());
+    const [{ createPostgresPool, createPostgresScanRepository }, applicationModule] =
+      await Promise.all([
+        import("@site-compliance/database/postgres"),
+        import("@site-compliance/scanner-core/application"),
+      ]);
+    const pool = createPostgresPool(config);
     try {
-      config = parsePostgresEnv(readEnv());
-    } catch {
-      // Repository not configured: the v1 contract answers 503, never a memory fallback.
-      return null;
-    }
-    try {
-      const [{ createPostgresPool, createPostgresScanRepository }, applicationModule] =
-        await Promise.all([loadPostgres(), import("@site-compliance/scanner-core/application")]);
-      const pool = createPostgresPool(config);
-      const repository = createPostgresScanRepository(pool, { leaseMs: config.SCAN_LEASE_MS });
+      const repository: ScanRepository = createPostgresScanRepository(pool, {
+        leaseMs: config.SCAN_LEASE_MS,
+      });
       const { createScanApplication, ScanExecutionError } = applicationModule;
       const application = createScanApplication({
         repository,
@@ -48,12 +99,18 @@ export function createScanApiComposition(deps: Partial<ScanApiCompositionDeps> =
         clock: () => new Date().toISOString(),
       });
       return {
-        submit: (input) => application.submit(input),
-        read: (id, clientScopeHash) => application.read(id, clientScopeHash),
+        application: {
+          submit: (input) => application.submit(input),
+          read: (id, clientScopeHash) => application.read(id, clientScopeHash),
+        },
+        dispose: async () => {
+          await pool.end();
+        },
       };
-    } catch {
-      // Composition or pool failure is reported as dependency unavailability, never as a cause.
-      return null;
+    } catch (error) {
+      // Never leak a half-initialized pool: the shared wrapper clears state and retries.
+      await pool.end().catch(() => undefined);
+      throw error;
     }
   };
 }
@@ -65,7 +122,12 @@ export interface ScanApiGateDeps {
 
 export function createScanApiGate(deps: Partial<ScanApiGateDeps> = {}): ScanApiGate {
   const readEnv = deps.env ?? (() => process.env);
-  const loadApplication = deps.loadApplication ?? createScanApiComposition({ env: readEnv });
+  const loadApplication =
+    deps.loadApplication ??
+    createSharedScanApiComposition({
+      env: readEnv,
+      createEntry: createRealScanApiEntry(readEnv),
+    }).loadApplication;
   return {
     isEnabled: () => parseWebEnv(readEnv()).SCAN_API_ENABLED,
     loadApplication,

@@ -26,7 +26,7 @@ Body JSON (chiavi non previste, compresa `idempotencyKey`, rifiutate):
   "url": "https://example.com/",
   "operatorCountry": "IT",
   "targetMarkets": [{ "kind": "country", "countryCode": "FR" }],
-  "catalogVersion": "1.1.0"
+  "catalogVersion": "1.2.0"
 }
 ```
 
@@ -34,8 +34,10 @@ Body JSON (chiavi non previste, compresa `idempotencyKey`, rifiutate):
 I mercati riusano le forme `country`, `region` e `worldwide` del dominio.
 `[{ "kind": "worldwide" }]` non può essere combinato con mercati espliciti e non
 significa copertura mondiale. È supportato anche `siteContext` opzionale, con lo
-stesso contratto della submission. Il catalogo può essere `1.0.0` o `1.1.0`;
-se omesso, resta il default applicativo `1.1.0`.
+stesso contratto della submission. Il catalogo può essere `1.0.0`, `1.1.0` o
+`1.2.0`; se omesso, il default applicativo risolto prima della creazione del job
+è `1.2.0`, e la versione risolta resta stabile nel job anche dopo futuri
+aggiornamenti del catalogo.
 
 Header opzionale `Idempotency-Key`: da 1 a 128 caratteri ASCII fra lettere,
 cifre e `_.:-`. Nessun whitespace, controllo o normalizzazione: mai trim,
@@ -91,7 +93,7 @@ stato. `failed` espone solo l'errore fisso del lifecycle (`code`, `message`,
 `retryable`, `phase`), senza report.
 
 Il report resta compatibile con `scanReportSchema`, incluse le versioni storiche
-`1.0.0` e `1.1.0`. La vista HTTP conserva osservazioni, riferimenti alle prove,
+`1.0.0` e `1.1.0`, e il catalogo 1.2.0 usa lo stesso schema report. La vista HTTP conserva osservazioni, riferimenti alle prove,
 regole, valutazioni, riepiloghi, limiti e disclaimer. Per minimizzazione, i
 dizionari liberi `evidence[].data` sono vuoti e `artifact` è omesso: non è una
 copia per replay del report persistito, che rimane invariato. La vista non deve

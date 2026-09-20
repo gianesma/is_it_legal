@@ -51,6 +51,32 @@ scadenza della lease. Entrambi gli opt-in sono obbligatori e i default sono
 disabilitati: l'isolamento egress/firewall del processo resta un requisito
 infrastrutturale ancora aperto prima di qualsiasi uso pubblico.
 
+### Pool PostgreSQL condiviso del web
+
+Il confine HTTP usa un solo pool/repository per processo web, inizializzato
+lazy alla prima richiesta abilitata e deduplicato tramite promise condivisa
+(stato su `globalThis` tipizzato, compatibile con l'hot reload di sviluppo);
+nessuna connessione durante import, build o con `SCAN_API_ENABLED=false`.
+I fallimenti di inizializzazione azzerano lo stato per un retry e le richieste
+rispondono `503` senza dettagli. Il pool non viene mai chiuso per singola
+richiesta: esiste un `dispose` idempotente riservato a test/smoke e shutdown
+controllato. I limiti del pool restano quelli conservativi esistenti
+(`max` 4, connection timeout 5 s, idle 10 s) senza nuove variabili env. Il
+pool del worker resta separato da quello del web.
+
+### Smoke test end-to-end locale
+
+`pnpm smoke:e2e` verifica l'intero flusso completamente offline: API HTTP reale
+su `127.0.0.1` (porta dinamica), PostgreSQL reale, worker come processo daemon
+reale. Usa esclusivamente l'executor fixture locale deterministico
+(`WORKER_FIXTURE_EXECUTOR=true`, rifiutato in produzione) e un database
+dedicato temporaneo `scan_smoke_*` creato e cancellato dal test stesso; non
+tocca database preesistenti e non effettua richieste Internet. Richiede
+PostgreSQL locale attivo con la configurazione di test (`TEST_DATABASE_URL`,
+`ALLOW_TEST_DATABASE_RESET=1`). Questa modalità è distinta dalla modalità di
+rete reale, che resta esclusa finché `SCAN_NETWORK_ENABLED=true` e l'isolamento
+egress non saranno verificati.
+
 ## Decisioni deliberate
 
 - PostgreSQL persiste il lifecycle tramite pg, senza ORM. Schema SQL, vincoli,
@@ -132,9 +158,16 @@ interfacce o implementazioni speculative per tale analisi.
    richiesti dal motore. Nessun dato mancante viene simulato.
 5. Il report 1.1.0 conserva applicabilità, versioni, riferimenti, conteggi per stato,
    rischio tecnico massimo e incertezze. Gli schemi verificano la coerenza del riepilogo.
+6. `consent.ts` pubblica il catalogo additivo 1.2.0 (otto regole vincolate più quattro
+   regole di consenso UE27/GB) e replica byte per byte le closure documentali bloccate;
+   `consent-evaluation.ts` contiene solo logica pura e prudente sul flusso
+   `html-consent`, senza IO, clock o ordine-dipendenza.
 
 `scanner-core.evaluateScanEvidence` assembla il report senza contenere il catalogo
-né importare client di rete dal proprio ingresso principale. Il worker usa soltanto
+né importare client di rete dal proprio ingresso principale. L'ingresso additivo
+`@site-compliance/scanner-core/consent.evaluateConsentScanEvidence` estende la stessa
+orchestrazione al catalogo 1.2.0 senza toccare il barrel bloccato, che resta l'unico
+percorso di replay 1.0.0/1.1.0. Il worker usa soltanto
 fixture dichiaratamente sintetiche locali; non legge URL da CLI,
 non espone endpoint e non rende operativo il pulsante web.
 
@@ -164,6 +197,10 @@ Responsabilità:
   MIME/charset sono etichette filtrate, non header arbitrari. SHA-256 del corpo è
   disponibile nella callback; il buffer non deve essere trattenuto dal consumatore.
 - `html/policy.ts`: indicatori IT/EN, priorità, esclusioni di navigazione e redazione.
+- `html/consent.ts`: vocabolario IT/EN di token e azioni di consenso. Solo parole di
+  elenchi chiusi, mai valori grezzi di attributi o testi di pagina.
+- `html/candidates.ts`: matcher per fonte del flusso di consenso. Riusa vocabolario,
+  priorità e redazione di `policy.ts` e non tocca il matcher pubblicato dei link.
 - `html/parser.ts`: funzione pura `parseHtmlDocument(document, context)`, DOM transitorio
   e osservazioni strutturate. Niente rete o clock implicito. Le destinazioni da
   accodare sono SecureHttpUrl opachi con serializzazione redatta, non evidenze grezze.
@@ -172,6 +209,9 @@ Responsabilità:
   per tutte le nuove evidenze; ID stabili da hash del job e ordinali deterministici.
 - `shared/html.ts`: schemi specializzati dello stesso ObservedEvidence e limiti
   di estrazione. Nessun nuovo modello concorrente di report.
+- `shared/consent-evidence.ts`: flusso additivo `html-consent@1.0.0` con i propri
+  limiti e la validazione che compone quella pubblicata. Ignorato dai cataloghi
+  1.0.0/1.1.0; letto soltanto dal catalogo 1.2.0.
 
 La prima richiesta può seguire redirect sicuri verso altra origine. La sua origine
 finale diventa vincolante per tutte le successive richieste. Ogni redirect successivo
@@ -219,9 +259,75 @@ deve imporre quote CPU/memoria e isolamento del worker.
 
 Il worker aggiunge una fixture locale di due pagine, usando soltanto l'API del
 collector e un trasporto simulato. Non conosce il parser e non invia richieste.
-Valuta ora le due condizioni documentali del catalogo 1.1.0 per UE e GB.
+Valuta ora le condizioni documentali del catalogo 1.1.0 e la baseline di consenso
+del catalogo 1.2.0 per UE e GB.
 Più evidenze di trasporto passate al catalogo richiedono
 selezione umana, come già previsto; non si cambia questa semantica retroattivamente.
+
+## Evidenze statiche per Cookie Policy e consenso
+
+Incremento di sola raccolta: la pubblicazione 1.1.0 vincola per hash
+`shared/html.ts`, `html/policy.ts`, `html/evidence-index.ts` e
+`transport/contracts.ts`, e quegli hash non si aggiornano per accomodare cambiamenti
+futuri: le osservazioni di consenso vivono quindi in un secondo flusso additivo,
+non in un'estensione degli schemi pubblicati. Il catalogo 1.2.0 (sezione successiva)
+è l'unico che valuta questo flusso, senza modificare schemi, lock o replay.
+
+Due flussi separati. I record `html-static@1.0.0` restano identici a prima: il
+matcher dei link è ancora `candidateFor` (testo visibile più percorso dell'href) e il
+record di pagina non ha campi nuovi. I record `html-consent@1.0.0` — candidati Cookie
+Policy, contenitori, azioni, indicatori CMP e un riepilogo per pagina — sono
+ObservedEvidence validi, con dati scalari (gli elenchi sono stringhe delimitate da
+virgola) e riferimenti espliciti ai record `html-static` (`pageEvidenceId`,
+`linkEvidenceId`, `resourceEvidenceId`, `containerEvidenceId`). Ogni consumatore
+pubblicato — regole documentali, indice delle evidenze, stato terminale — ignora i
+collector diversi da `html-static`: le tracce 1.1.0 e l'esito del job restano
+invariati per lo stesso insieme di osservazioni, e
+`consentCollectionEvidenceSchema` compone la validazione pubblicata con i nuovi
+riferimenti invece di allentarla. Il trasporto non espone header cookie e non è stato
+ampliato: nessuna presenza o conteggio di `Set-Cookie` è raccolto, e il limite resta
+dichiarato tra le limitazioni del collector.
+
+Candidati Cookie Policy: `html/candidates.ts` riusa vocabolario, priorità e redazione
+esistenti (`DOCUMENT_INDICATORS`, `CANDIDATE_PRIORITY`, `redactHtmlUrl`,
+`navigationExclusion`) e aggiunge la fonte che ha prodotto il match: testo visibile,
+`aria-label`, `title`, alt dell'immagine e percorso dell'href. Il campo `sources`
+dichiara quali fonti hanno deciso il candidato, senza conservarne il contenuto. Un
+controllo di impostazioni ("Preferenze cookie", "Gestisci il consenso") è escluso dai
+candidati documentali e registrato come azione di preferenze: una voce di navigazione
+non diventa una Cookie Policy. Un link con sola icona e alt "Cookie" è quindi
+osservato come candidato senza cambiare i record `link` letti dal catalogo.
+
+Contenitori e azioni: un contenitore statico è candidato solo se un attributo ammesso
+(id, class, aria-label, nome di un `data-*`) o un elemento strutturale (dialog, role
+dialog/alertdialog, aria-modal) contiene un token del vocabolario consent/banner/
+cookie/cmp/gdpr, e se esiste almeno un controllo visibile. Dei valori si conservano i
+soli token, mai il valore grezzo. Il contenitore più esterno vince; i sottalberi
+nascosti (hidden, aria-hidden, template, noscript) non vengono letti, mentre la radice
+riporta la propria visibilità dichiarata. Delle azioni si riconoscono accetta,
+rifiuta, preferenze/impostazioni e chiudi con un vocabolario IT/EN conservativo:
+parole generiche ("continua", "ok") classificano solo un'etichetta che coincide con la
+parola, le frasi multi-parola possono essere contenute, il rifiuto ha priorità
+sull'accettazione e fuori da un contenitore l'etichetta deve contenere essa stessa un
+token di consenso. Etichette identiche sono deduplicate.
+
+Indicatori CMP: un suggerimento nasce soltanto dagli URL di script, iframe o link
+esterni e contiene gli stessi token generici, l'elemento e la relazione, senza nome di
+fornitore né URL. Lo script inline non viene mai letto: resta conteggiato e hashato
+come prima.
+
+Limiti di raccolta: 200 candidati Cookie Policy, 200 contenitori esaminati, 10
+contenitori conservati, 20 controlli per contenitore, 20 azioni isolate, 30
+suggerimenti, 8 token per suggerimento, 24 segnali per contenitore. Il superamento è
+dichiarato nel record di riepilogo `consent_page`; poiché la pagina non può
+nascondere di essersi fermata prima, il record pubblicato continua a riportare
+`truncated` e `analysisStatus: "partial"`, una direzione conservativa che non
+introduce mai un giudizio. Un banner osservato non è conforme, "accetta/rifiuta" non
+dimostra un consenso valido, un'assenza statica non prova un'assenza reale.
+Corpus offline di otto casi in `html/fixtures/consent-corpus.ts` — policy interna,
+riferimento esterno, scelte complete, solo accetta, falso positivo di navigazione,
+markup ambiguo, CMP statico, raccolta incompleta — più test del vocabolario, delle
+fonti dei candidati e dei limiti.
 
 ## Integrazione documentale 1.1.0
 
@@ -249,8 +355,84 @@ Il formato report resta 1.1.0; il catalogo è 1.1.0, engine/registro restano 1.0
 L'unico contratto storico ampliato ha uno snapshot vincolato al vecchio hash;
 manifest e logica del catalogo 1.0.0 sono conservati. La selezione esplicita
 `catalogVersion: "1.0.0"` conserva il replay tecnico e la fixture precedente.
-Il worker stampa anche le quattro nuove valutazioni della fixture HTML locale
-(candidata privacy interna e modulo email/messaggio), poi termina.
+Il worker stampa anche le valutazioni documentali e di consenso della fixture HTML
+locale (candidata privacy interna e modulo email/messaggio), poi termina.
+
+## Catalogo 1.2.0 e baseline di consenso statica
+
+`packages/rules/consent.ts` pubblica quattro regole additive — per UE27 e GB:
+`consent.eu|gb.cookie-policy-findability` e `consent.eu|gb.consent-interface-review` —
+insieme alle otto regole vincolate, in un catalogo 1.2.0 valutato da
+`evaluateConsentCatalog(input, indice)`. Lo schema del catalogo (bloccato) limita le
+categorie a baseline tecnica e documentale: le regole di consenso riusano
+`documentary_baseline` perché le loro fonti sono norma e guida ufficiale, mai
+riferimenti tecnici inventati. Norma e guida sono separate nei metadati
+(GDPR art. 12-13, 4(11) e 7; ePrivacy 2002/58 art. 5(3); EDPB 05/2020 per UE27;
+PECR 2003 reg. 6 e guida ICO per GB); l'interpretazione tecnica vive in descrizione,
+limiti e rationale, e nessuna fonte è consultata a runtime. Le guide sono documenti
+viventi: i riferimenti lo dichiarano e la regola resta una baseline tecnica con
+revisione legale esplicita.
+
+Semantica prudente, per entrambe le regole e per entrambi i mercati, senza dipendenza
+dall'ordine delle evidenze (aggregazioni su insiemi ordinati):
+
+- reperibilità: pagina interna analizzata → `no_concern_observed` con contenuto
+  espressamente non verificato; solo collegamento interno/esterno →
+  `manual_review_required`; nessun candidato con raccolta completa →
+  `potential_concern` con rischio e confidenza `low`; raccolta incompleta o troncata
+  → `inconclusive` (evidenze insufficienti); errore di raccolta → `technical_error`;
+- interfaccia: banner con accetta+rifiuta/preferenze → sempre
+  `manual_review_required`, mai un esito positivo; solo accetta → revisione manuale
+  con avviso esplicito di assenza di controllo alternativo; hint CMP senza interfaccia
+  → revisione manuale; nessun banner/CMP → `no_concern_observed` che non deduce né
+  violazione né assenza di cookie non essenziali (mancano JavaScript, CSS, traffico
+  e `Set-Cookie`).
+
+L'ingresso additivo `@site-compliance/scanner-core/consent.evaluateConsentScanEvidence`
+assembla il report con lo stesso schema 1.1.0 (il catalogo 1.2.0 non cambia lo schema
+del report) e limitazioni aggiornate. Il barrel bloccato resta l'unico ingresso per il
+replay esplicito 1.0.0/1.1.0, che ignora il flusso `html-consent` e produce gli stessi
+risultati storici. Le closure documentali incluse nel catalogo 1.2.0 sono una replica
+byte-identica di quelle bloccate, sorvegliata dai test di uguaglianza di sottoinsieme
+tra i due cataloghi.
+
+`publications/1.2.0.json` vincola per SHA-256 la superficie 1.1.0 intatta (stessi byte
+e ordine) più i nuovi sorgenti semantici (`shared/consent-evidence.ts`,
+`rules/consent.ts`, `rules/consent-evaluation.ts`, `scanner-core/consent/index.ts`);
+nessun byte o hash delle pubblicazioni 1.0.0/1.1.0 è cambiato e i tre lock sono
+verificati insieme. Il corpus di otto casi è riusato nei test di catalogo:
+applicabilità per sede/mercati (worldwide espande solo UE27/GB con l'avviso
+esistente), matrice degli esiti, raccolta incompleta, falsi positivi di navigazione,
+determinismo, lock e replay.
+
+## Percorso della versione: default 1.2.0 e dispatch del worker
+
+La risoluzione avviene in `shared/scan-lifecycle.ts` (fuori da ogni manifest
+pubblicato): `supportedCatalogSchema` ammette `1.0.0`, `1.1.0`, `1.2.0` e
+`scanSubmissionSchema` applica il default `1.2.0` prima della creazione del job.
+La versione risolta è quindi persistita prima del fingerprint: partecipa a
+`canonicalSubmissionKey`, resta stabile durante coda, replay e futuri aggiornamenti,
+e i job storici conservano la propria versione. Lo schema del body HTTP
+(`createScanBodyV1Schema`) compone la stessa submission, quindi il default vale
+anche per il POST senza versione; una versione sconosciuta produce `400
+unsupported_catalog` sanitizzato. La UI pubblica non ha un selettore di catalogo e
+non ne riceve uno: l'utente normale usa sempre il default corrente.
+
+Il dispatch avviene nel modulo additivo `apps/worker/src/evaluate.ts` (nessun file
+pubblicato è stato modificato): `1.2.0` usa l'ingresso additivo
+`@site-compliance/scanner-core/consent`; `1.0.0` e `1.1.0` restano sull'ingresso
+bloccato `evaluateScanEvidence`, che è l'unico replay storico; una versione
+sconosciuta lancia `ScanExecutionError("unsupported_catalog")` senza fallback verso
+un altro catalogo. L'executor reale e la fixture offline del worker condividono il
+dispatcher. La migrazione `004_consent_catalog.sql` estende il solo vincolo DB
+realmente incompatibile: il CHECK di `catalog_version` ammette `1.2.0` per i nuovi
+job, lasciando intatte le righe storiche.
+
+Nel riepilogo UI, `summarizeScanResource` non presenta mai l'assenza statica di
+banner/CMP come un via libera: per il controllo di interfaccia con
+`no_concern_observed` l'etichetta diventa "Nessun banner/CMP osservato
+staticamente" con una nota esplicita di copertura limitata e verifica dinamica.
+L'esito del catalogo e i conteggi restano invariati: cambia solo la presentazione.
 
 ## Application layer asincrono
 

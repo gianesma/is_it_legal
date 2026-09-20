@@ -39,6 +39,8 @@ const worker = base
     WORKER_RUN_DAEMON: scanApiEnabled,
     /** Explicit opt-in for real network collection; egress isolation is still required. */
     SCAN_NETWORK_ENABLED: scanApiEnabled,
+    /** Local/test-only deterministic offline executor; refused in production. */
+    WORKER_FIXTURE_EXECUTOR: scanApiEnabled,
   })
   .superRefine((value, context) => {
     if (value.SCAN_REPOSITORY === "postgresql" && !value.DATABASE_URL)

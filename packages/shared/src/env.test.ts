@@ -12,6 +12,7 @@ describe("environment boundaries", () => {
       SCAN_REQUESTS_PER_MINUTE: 10,
       WORKER_RUN_DAEMON: false,
       SCAN_NETWORK_ENABLED: false,
+      WORKER_FIXTURE_EXECUTOR: false,
     });
     expect(parseDatabaseEnv({ DATABASE_URL: "" }).DATABASE_URL).toBeUndefined();
   });
@@ -30,6 +31,7 @@ describe("environment boundaries", () => {
   it("requires explicit opt-ins for the worker daemon and network collection", () => {
     expect(parseWorkerEnv({}).WORKER_RUN_DAEMON).toBe(false);
     expect(parseWorkerEnv({}).SCAN_NETWORK_ENABLED).toBe(false);
+    expect(parseWorkerEnv({}).WORKER_FIXTURE_EXECUTOR).toBe(false);
     expect(parseWorkerEnv({ WORKER_RUN_DAEMON: "true" }).WORKER_RUN_DAEMON).toBe(true);
     expect(parseWorkerEnv({ SCAN_NETWORK_ENABLED: "true" }).SCAN_NETWORK_ENABLED).toBe(true);
     expect(() => parseWorkerEnv({ WORKER_RUN_DAEMON: "yes" })).toThrow("WORKER_RUN_DAEMON");

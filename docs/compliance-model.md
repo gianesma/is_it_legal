@@ -319,6 +319,16 @@ effettivi, finalità, attivazione prima/dopo scelta, necessità, equivalenza del
 e registrazione CMP. Le categorie cookie già raccolte rimangono soltanto evidenze.
 Nessuna AI, rete, clock implicito o nuova dipendenza è usata dalle valutazioni.
 
+Le osservazioni statiche di consenso (candidati Cookie Policy, contenitori, azioni
+distinguibili, indicatori CMP generici) vivono in un flusso additivo separato,
+`html-consent@1.0.0`, che i cataloghi 1.0.0/1.1.0 continuano a ignorare: il replay
+esplicito produce gli stessi risultati storici con o senza il flusso. Solo il
+catalogo 1.2.0 le legge, con una baseline statica prudente: un banner osservato, una
+coppia accetta/rifiuta o un'assenza statica non sono prove di conformità né di
+violazione, e restano osservazioni che non sostituiscono storage, finalità e
+comportamento runtime, che questa raccolta non misura. Nessun hash delle
+pubblicazioni 1.0.0/1.1.0 è stato aggiornato.
+
 ### Pubblicazioni e replay
 
 Il manifest 1.0.0 e il suo SHA-256 restano immutati. L'unico suo sorgente esteso,
@@ -336,6 +346,30 @@ e il registro restano 1.0.0, invariati; catalogo 1.1.0 non significa schema repo
 `evaluateCatalog` conserva il default tecnico storico;
 `evaluateScanEvidence` usa 1.1.0 per default e accetta `catalogVersion: "1.0.0"`
 per replay esplicito. Non aggiornare hash pubblicati per accomodare cambiamenti futuri.
+
+`publications/1.2.0.json` pubblica il catalogo additivo di consenso: la sua lista di
+file è la superficie 1.1.0 intatta (stessi byte, stesso ordine) più
+`shared/consent-evidence.ts`, `rules/consent.ts`, `rules/consent-evaluation.ts` e
+`scanner-core/consent/index.ts`, con un proprio SHA-256. 1.2.0 è il default risolto
+per le nuove richieste senza versione esplicita, salvato nel job prima del
+fingerprint; 1.0.0/1.1.0 restano disponibili come replay esplicito sull'ingresso
+bloccato e il worker dispatcia le tre versioni senza fallback automatico. Le quattro regole UE27/GB
+distinte (reperibilità tecnica della Cookie Policy, revisione manuale dell'interfaccia
+di consenso statica) riusano la categoria `documentary_baseline` perché lo schema del
+catalogo (bloccato) limita le categorie disponibili e le fonti sono norma e guida
+ufficiale: GDPR art. 12-13, 4(11) e 7; ePrivacy 2002/58 art. 5(3); EDPB 05/2020 per
+UE27; PECR 2003 reg. 6 e guida ICO per GB. Nessuna fonte è consultata a runtime e le
+guide sono dichiarate documenti viventi: la regola resta una baseline tecnica con
+revisione legale esplicita. Il barrel bloccato resta l'unico ingresso per il replay
+1.0.0/1.1.0; l'ingresso additivo `scanner-core/consent` assembla il report 1.2.0 con
+lo stesso schema report 1.1.0 e limita i suoi esiti alla matrice prudente: pagina
+interna analizzata → riscontro tecnico positivo con contenuto non verificato; solo
+collegamento → revisione manuale; nessun candidato con raccolta completa → possibile
+problema con rischio/confidenza prudenti; raccolta incompleta → evidenze insufficienti;
+errore di raccolta → errore tecnico; banner con scelte → sempre revisione manuale;
+solo accetta → revisione manuale con avviso di assenza di alternativa; hint CMP senza
+interfaccia → revisione manuale; nessun banner/CMP → nessuna deduzione di violazione
+né di assenza di cookie non essenziali. Nessun esito dipende dall'ordine delle evidenze.
 
 ### Corpus offline documentale
 

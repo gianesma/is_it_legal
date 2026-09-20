@@ -14,6 +14,7 @@
     "db:migrate:test": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database db:migrate:test",
     "test:database": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database test:database",
     "check:all": "pnpm check && pnpm db:migrate:test && pnpm test:database && pnpm worker:check",
+    "smoke:e2e": "turbo run build --filter=@site-compliance/worker && pnpm --filter @site-compliance/web test:smoke",
     "dev": "turbo run dev --filter=@site-compliance/web",
     "build": "turbo run build",
     "lint": "eslint . --max-warnings 0",

@@ -100,7 +100,7 @@ describe("pure HTTP v1 presenters", () => {
     if (!mapped.ok) throw new Error("Expected command");
     expect(mapped.command).toEqual({
       ...request,
-      catalogVersion: "1.1.0",
+      catalogVersion: "1.2.0",
       idempotencyKey: "Distinct-Key",
     });
     let id = 0;
