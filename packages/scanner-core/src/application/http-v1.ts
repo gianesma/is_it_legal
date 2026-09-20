@@ -76,6 +76,11 @@ export function mapScanDependencyUnavailableV1() {
   return problem("service_unavailable");
 }
 
+/** Body-size limit enforced by the HTTP adapter before parsing; never from exception text. */
+export function mapScanPayloadTooLargeV1() {
+  return problem("payload_too_large");
+}
+
 /** Returns the flat input accepted by application.submit, not the parsed nested submission. */
 export function mapCreateScanRequestV1(body: unknown, headers: unknown) {
   const parsedBody = createScanBodyV1Schema.safeParse(body);

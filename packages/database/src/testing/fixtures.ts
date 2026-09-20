@@ -7,7 +7,7 @@ import {
 } from "@site-compliance/shared";
 import type { ManagedScanJob } from "@site-compliance/shared";
 export const time = "2026-09-19T10:00:00.000Z";
-export function job(id = "one", key?: string) {
+export function job(id = "one", key?: string, clientScopeHash?: string) {
   return managedScanJobSchema.parse({
     id,
     ...scanSubmissionSchema.parse({
@@ -15,6 +15,7 @@ export function job(id = "one", key?: string) {
       operatorCountry: "IT",
       targetMarkets: [{ kind: "country", countryCode: "FR" }],
       idempotencyKey: key,
+      clientScopeHash,
     }),
     status: "queued",
     phase: "waiting",

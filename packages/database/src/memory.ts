@@ -1,6 +1,7 @@
 import {
   managedScanJobSchema,
   canonicalSubmissionKey,
+  clientScopeHashSchema,
   opaqueJobIdSchema,
   idempotencyKeySchema,
   scanLeaseDurationSchema,
@@ -45,7 +46,9 @@ export function createMemoryScanRepository(
     async createJob(input) {
       const job = managedScanJobSchema.parse(input);
       if (job.status !== "queued") throw new Error("Invalid repository operation");
-      const previousId = job.idempotencyKey ? keys.get(job.idempotencyKey) : undefined;
+      const previousId = job.idempotencyKey
+        ? keys.get(`${job.clientScopeHash ?? ""}\n${job.idempotencyKey}`)
+        : undefined;
       const previous = previousId ? jobs.get(previousId)?.job : undefined;
       if (previous)
         return canonicalSubmissionKey(previous) === canonicalSubmissionKey(job)
@@ -53,15 +56,17 @@ export function createMemoryScanRepository(
           : { status: "conflict" };
       if (jobs.has(job.id)) throw new Error("Invalid repository operation");
       jobs.set(job.id, { job });
-      if (job.idempotencyKey) keys.set(job.idempotencyKey, job.id);
+      if (job.idempotencyKey)
+        keys.set(`${job.clientScopeHash ?? ""}\n${job.idempotencyKey}`, job.id);
       return { status: "created", job: structuredClone(job) };
     },
     async findJob(id) {
       return structuredClone(jobs.get(id)?.job ?? null);
     },
-    async findByIdempotencyKey(key) {
+    async findByIdempotencyKey(clientScopeHash, key) {
       idempotencyKeySchema.parse(key);
-      const id = keys.get(key);
+      if (clientScopeHash != null) clientScopeHashSchema.parse(clientScopeHash);
+      const id = keys.get(`${clientScopeHash ?? ""}\n${key}`);
       return structuredClone(id ? (jobs.get(id)?.job ?? null) : null);
     },
     async claimNext(claimedAt, token) {

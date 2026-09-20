@@ -56,7 +56,7 @@ describe("PostgreSQL storage and SQL integrity", () => {
     expect((await admin.query("SELECT * FROM schema_migrations ORDER BY name")).rows).toEqual(
       before.rows,
     );
-    expect(before.rows).toHaveLength(2);
+    expect(before.rows).toHaveLength(3);
   });
   it("rolls back all DDL and migration history when the second migration fails", async () => {
     await clearSchema();
@@ -178,6 +178,7 @@ describe("PostgreSQL storage and SQL integrity", () => {
     "status = 'unknown'",
     "phase = 'unknown'",
     "status = 'queued'",
+    "client_scope_hash = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'",
   ])("rejects invalid direct SQL state: %s", async (assignment) => {
     const repository = createPostgresScanRepository(admin);
     await repository.createJob(job());

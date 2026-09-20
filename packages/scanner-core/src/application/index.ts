@@ -1,6 +1,7 @@
 import {
   managedScanJobSchema,
   scanSubmissionSchema,
+  clientScopeHashSchema,
   opaqueJobIdSchema,
   publicScanError,
   deriveScanTerminalStatus,
@@ -31,6 +32,8 @@ export interface ScanExecutor {
       startedAt: string;
       catalogVersion: ManagedScanJob["catalogVersion"];
       onPhase(phase: "collecting_evidence" | "evaluating"): Promise<void>;
+      /** Aborts collection and evaluation; the caller must not persist anything afterwards. */
+      signal?: AbortSignal;
     },
   ): Promise<ScanReport>;
 }
@@ -161,12 +164,24 @@ export function createScanApplication(dependencies: {
         );
       }
     },
-    async read(id: unknown): Promise<ApplicationResult<ManagedScanJob>> {
+    async read(id: unknown, clientScopeHash?: string): Promise<ApplicationResult<ManagedScanJob>> {
       const parsed = opaqueJobIdSchema.safeParse(id);
       if (!parsed.success) return failure(publicScanError("invalid_input", "waiting"), ["id"]);
+      const scope =
+        clientScopeHash === undefined
+          ? undefined
+          : clientScopeHashSchema.safeParse(clientScopeHash);
+      if (scope && !scope.success)
+        // An unusable scope reveals nothing about job existence.
+        return failure(publicScanError("not_found", "waiting"));
       try {
         const job = await repository.findJob(parsed.data);
-        return job ? { ok: true, value: job } : failure(publicScanError("not_found", "waiting"));
+        if (
+          !job ||
+          (job.clientScopeHash ?? undefined) !== (scope?.success ? scope.data : undefined)
+        )
+          return failure(publicScanError("not_found", "waiting"));
+        return { ok: true, value: job };
       } catch (error) {
         return failure(
           publicScanError(

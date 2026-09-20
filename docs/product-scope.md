@@ -25,9 +25,11 @@ inconcludente, con rischio non determinato.
 
 ## Incluso nella base attuale
 
-Monorepo funzionante, homepage neutra, worker con fixture offline e uscita immediata,
-contratti validati, application layer e repository in memoria, trasporto HTTP reale con pinning DNS/socket,
-collector di trasporto e HTML statico limitato, test offline, documentazione e CI.
+Monorepo funzionante, homepage con modulo di richiesta collegato alle API v1 (disabilitate
+per default: senza `SCAN_API_ENABLED=true` mostra che la scansione non è disponibile),
+worker con fixture offline e uscita immediata, contratti validati, application layer e
+repository in memoria, trasporto HTTP reale con pinning DNS/socket, collector di trasporto
+e HTML statico limitato, test offline, documentazione e CI.
 Il catalogo tecnico storico 1.0.0 valuta destinazione HTTPS, TLS verificato, downgrade nei
 redirect e presenza HSTS. Il catalogo 1.1.0 aggiunge reperibilità della candidata
 privacy e riferimento privacy sulla pagina di un possibile modulo di contatto,

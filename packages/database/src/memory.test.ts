@@ -101,7 +101,7 @@ describe("single-instance atomic memory repository", () => {
       repository.createJob(job("two", "same")),
     ]);
     expect(results.map((result) => result.status)).toEqual(["created", "existing"]);
-    expect(await repository.findByIdempotencyKey("same")).toMatchObject({ id: "one" });
+    expect(await repository.findByIdempotencyKey(null, "same")).toMatchObject({ id: "one" });
     expect(
       await repository.createJob({ ...job("three", "same"), catalogVersion: "1.0.0" }),
     ).toEqual({ status: "conflict" });

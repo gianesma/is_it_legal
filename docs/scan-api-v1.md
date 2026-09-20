@@ -1,13 +1,21 @@
-# Contratto HTTP scansioni v1 (non attivo)
+# Contratto HTTP scansioni v1
 
-Gli endpoint descritti qui **non sono ancora attivi**. Non esistono nuove route,
-connessioni PostgreSQL o scansioni avviabili tramite HTTP. Questo incremento offre
-solo schemi, DTO e funzioni pure, senza Next.js o IO.
+Gli endpoint `POST /api/v1/scans` e `GET /api/v1/scans/{scanId}` sono implementati
+in `apps/web` ma **disabilitati per default**: senza `SCAN_API_ENABLED=true`
+rispondono un `404` generico, indistinguibile da una route assente. Abilitati,
+richiedono un PostgreSQL configurato (`DATABASE_URL`): se assente o non disponibile
+rispondono `503 / service_unavailable`, senza fallback al repository in memoria.
+Nessuna scansione reale è avviata dalle route: il worker resta l'unico esecutore.
 
 Schemi e tipi: `@site-compliance/shared/scan-api-v1`, utilizzabile dal browser.
 Mapper e presenter: `@site-compliance/scanner-core/application/http-v1`, Node-only.
 Non sono riesportati dai barrel storici e non cambiano il lifecycle del worker.
 `apiVersion: "v1"` è indipendente da `report.schemaVersion` e `catalogVersion`.
+
+Tutte le risposte impostano `Cache-Control: no-store`. Il body è accettato solo
+come JSON (`application/json`), con limite rigido di 16 KiB applicato durante la
+lettura, con o senza `Content-Length`: oltre il limite la risposta è
+`413 / payload_too_large`. Non vengono loggati body, URL o header della richiesta.
 
 ## Creazione futura: POST /api/v1/scans
 
@@ -40,7 +48,9 @@ Stessa chiave e richiesta canonica, catalogo incluso, riusano il job esistente;
 richieste diverse producono `409`. Senza chiave ogni invio crea un nuovo job.
 Il mapper restituisce il comando piatto accettato da `application.submit`;
 canonicalizzazione URL, deduplicazione geografica e default restano quelli del
-parser condiviso. L'ambito della chiave resta l'istanza repository, non un tenant.
+parser condiviso. L'ambito della chiave è il client anonimo identificato dal
+cookie (vedi sotto), non l'istanza repository: la stessa chiave in scope
+diversi crea job distinti.
 
 `202`, sia per creazione sia per riuso (anche terminale):
 
@@ -50,7 +60,7 @@ parser condiviso. L'ambito della chiave resta l'istanza repository, non un tenan
 
 È un'accettazione, non una dichiarazione di completamento. Leggere la risorsa per
 conoscere stato e risultato effettivi. Risposte previste: `202`, `400`, `409`,
-`500`, `503`; il contratto di creazione rifiuta `404` e `200`.
+`413`, `500`, `503`; il contratto di creazione rifiuta `404` e `200`.
 
 ## Lettura futura: GET /api/v1/scans/{scanId}
 
@@ -98,6 +108,20 @@ chiavi idempotenti, ownership, worker, lease/scadenze, fingerprint, stack, cause
 SQL, dati driver/PostgreSQL, IP risolti, TLS interno, header o percorsi di artefatti.
 I dettagli di eccezioni e input invalidi non vengono mai riportati nei problemi.
 
+## Identità anonima del client
+
+La creazione emette, se assente, un cookie `scan_client`: token opaco casuale
+di 256 bit (43 caratteri base64url), `HttpOnly`, `SameSite=Lax`,
+`Path=/api/v1/scans`, `Max-Age=2592000` e `Secure` in produzione. Il cookie è
+impostato su tutte le risposte di creazione abilitate, anche in caso di errore.
+Né il token né i suoi derivati compaiono mai in body, report, log o errori:
+il repository conserva esclusivamente lo SHA-256 del token come scope del job.
+L'idempotenza è unica per `(scope, Idempotency-Key)`. La lettura restituisce
+il job solo allo scope proprietario; scope assente, malformato o diverso
+risponde `404 / scan_not_found`, indistinguibile da un id inesistente.
+Cookie, token e scope non fanno parte del contratto JSON: il body non può
+dichiarare uno scope.
+
 ## Errori pubblici
 
 Errori con media type `application/problem+json`; successi `application/json`.
@@ -122,6 +146,7 @@ della futura risposta HTTP. Esempio di body:
 | unsupported_catalog                    | unsupported_catalog  | 400   |
 | idempotency_conflict (creazione)       | idempotency_conflict | 409   |
 | not_found (lettura)                    | scan_not_found       | 404   |
+| corpo oltre 16 KiB (solo creazione)    | payload_too_large    | 413   |
 | repository_unavailable                 | service_unavailable  | 503   |
 | internal_error o errore sconosciuto    | internal_error       | 500   |
 
@@ -158,8 +183,6 @@ il chiamante deve riusare la chiave di idempotenza per ritentare una creazione.
 
 ## Passo successivo
 
-Dopo la verifica PostgreSQL reale della suite separata, definire
-l'ambito/autorizzazione dell'idempotenza; quindi implementare
-gli adapter HTTP server usando questi contratti e test di integrazione con
-repository controllato. Abilitazione delle scansioni reali e policy di retention
-restano decisioni separate.
+Aggiungere test di integrazione HTTP con repository controllato dopo la
+verifica PostgreSQL reale della suite separata. Abilitazione delle scansioni
+reali, rotazione dei cookie e policy di retention restano decisioni separate.

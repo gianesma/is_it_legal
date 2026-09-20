@@ -31,7 +31,7 @@ export function repositoryContract(name: string, setup: () => Promise<Harness>) 
       );
       expect(results.filter((item) => item.status === "created")).toHaveLength(1);
       expect(results.filter((item) => item.status === "existing")).toHaveLength(7);
-      const found = await repository.findByIdempotencyKey("same");
+      const found = await repository.findByIdempotencyKey(null, "same");
       for (const result of results)
         if (result.status !== "conflict") expect(result.job).toEqual(found);
       expect(
@@ -43,6 +43,35 @@ export function repositoryContract(name: string, setup: () => Promise<Harness>) 
           request: { ...job().request, operatorCountry: "GB" },
         }),
       ).toEqual({ status: "conflict" });
+    });
+    it("isolates idempotency per client scope", async () => {
+      const scopeA = "a".repeat(64);
+      const scopeB = "b".repeat(64);
+      expect(await repository.createJob(job("a-1", "same", scopeA))).toEqual({
+        status: "created",
+        job: job("a-1", "same", scopeA),
+      });
+      expect(await repository.createJob(job("b-1", "same", scopeB))).toEqual({
+        status: "created",
+        job: job("b-1", "same", scopeB),
+      });
+      expect(await repository.createJob(job("a-2", "same", scopeA))).toEqual({
+        status: "existing",
+        job: job("a-1", "same", scopeA),
+      });
+      expect(
+        await repository.createJob({
+          ...job("a-3", "same", scopeA),
+          request: { ...job().request, operatorCountry: "GB" },
+        }),
+      ).toEqual({ status: "conflict" });
+      expect(await repository.findByIdempotencyKey(scopeA, "same")).toEqual(
+        job("a-1", "same", scopeA),
+      );
+      expect(await repository.findByIdempotencyKey(scopeB, "same")).toEqual(
+        job("b-1", "same", scopeB),
+      );
+      expect(await repository.findByIdempotencyKey(null, "same")).toBeNull();
     });
     it("has stable ordering, concurrent exclusive claims and an empty queue", async () => {
       for (const id of ["z", "a", "b"]) await repository.createJob(job(id));

@@ -41,6 +41,12 @@ importers:
 
   apps/web:
     dependencies:
+      '@site-compliance/database':
+        specifier: workspace:*
+        version: link:../../packages/database
+      '@site-compliance/scanner-core':
+        specifier: workspace:*
+        version: link:../../packages/scanner-core
       '@site-compliance/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -72,6 +78,9 @@ importers:
       tailwindcss:
         specifier: 4.3.3
         version: 4.3.3
+      vitest:
+        specifier: 4.1.11
+        version: 4.1.11(@types/node@22.19.15)(vite@7.3.6(@types/node@22.19.15)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.13))
 
   apps/worker:
     dependencies:

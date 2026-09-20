@@ -38,10 +38,18 @@ la homepage al worker.
 Il worker carica l'eventuale `.env` locale con l'API Node, valida configurazione,
 valuta fixture sintetiche locali di regole e raccolta HTML attraverso scanner-core, stampa versione del
 catalogo, conteggi e limiti senza URL o segreti ed esce. Il default resta in memoria.
-Con selezione esplicita PostgreSQL apre un pool, acquisisce al massimo un job già
-presente ed esegue soltanto l'executor offline, poi chiude il pool. `ScanRepository`
-offre operazioni atomiche, ownership, lease e recupero; scheduler permanente,
-backoff e scansioni reali restano esclusi.
+
+Con `WORKER_RUN_DAEMON=true` e `SCAN_NETWORK_ENABLED=true` il worker esegue un
+loop persistente esclusivamente su PostgreSQL (`SCAN_REPOSITORY=postgresql`,
+mai fallback in memoria): claim atomico a concorrenza 1, fasi monotone, una sola
+sessione di trasporto per scansione con i budget SSRF definiti, heartbeat della
+lease senza rinnovi sovrapposti, backoff limitato su coda vuota ed errori
+repository transitori, log strutturati minimi (job ID/stato, mai URL o segreti).
+Su SIGINT/SIGTERM smette di acquisire, interrompe il job attivo via
+`AbortController`, chiude il pool e termina; il job resta recuperabile alla
+scadenza della lease. Entrambi gli opt-in sono obbligatori e i default sono
+disabilitati: l'isolamento egress/firewall del processo resta un requisito
+infrastrutturale ancora aperto prima di qualsiasi uso pubblico.
 
 ## Decisioni deliberate
 

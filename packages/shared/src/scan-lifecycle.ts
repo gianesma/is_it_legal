@@ -67,6 +67,8 @@ export const idempotencyKeySchema = z
   .min(1)
   .max(128)
   .regex(/^[A-Za-z0-9_.:-]+$/);
+/** SHA-256 of the anonymous client cookie token; the raw token is never persisted. */
+export const clientScopeHashSchema = z.string().regex(/^[0-9a-f]{64}$/);
 export const scanPhaseSchema = z.enum([
   "waiting",
   "validating_target",
@@ -115,6 +117,7 @@ export const scanSubmissionSchema = z
     ...scanRequestSchema.shape,
     catalogVersion: supportedCatalogSchema.default("1.1.0"),
     idempotencyKey: idempotencyKeySchema.optional(),
+    clientScopeHash: clientScopeHashSchema.optional(),
   })
   .transform((input, context) => {
     const request = canonicalScanRequestSchema.safeParse(input);
@@ -127,6 +130,7 @@ export const scanSubmissionSchema = z
       request: request.data,
       catalogVersion: input.catalogVersion,
       ...(input.idempotencyKey !== undefined ? { idempotencyKey: input.idempotencyKey } : {}),
+      ...(input.clientScopeHash !== undefined ? { clientScopeHash: input.clientScopeHash } : {}),
     };
   });
 export const publicScanErrorCodeSchema = z.enum([
@@ -191,6 +195,7 @@ export const managedScanJobSchema = scanJobSchema
     updatedAt: z.iso.datetime(),
     attempt: z.number().int().nonnegative(),
     idempotencyKey: idempotencyKeySchema.optional(),
+    clientScopeHash: clientScopeHashSchema.optional(),
     report: scanReportSchema.optional(),
     error: publicScanErrorSchema.optional(),
   })

@@ -10,3 +10,6 @@ coverage/
 !.env.example
 .DS_Store
 Thumbs.db
+# Artefatti generati locali, rigenerati da Next.js / Graphify
+apps/web/next-env.d.ts
+graphify-out/cache/

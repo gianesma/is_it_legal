@@ -4,23 +4,29 @@ import { parseWorkerEnv, PRODUCT_NAME } from "@site-compliance/shared";
 import { DEFAULT_SCAN_LIMITS } from "@site-compliance/scanner-core";
 import { evaluateLocalFixture } from "./fixture.js";
 import { runLocalQueueFixture } from "./run-once.js";
-import { runPostgresOnce } from "./postgres-once.js";
+import { runWorkerDaemon } from "./daemon.js";
 
 if (existsSync(".env")) loadEnvFile(".env");
 const env = parseWorkerEnv(process.env);
-if (env.SCAN_REPOSITORY === "postgresql") {
+
+if (env.WORKER_RUN_DAEMON || env.SCAN_REPOSITORY === "postgresql") {
+  // Persistent daemon: PostgreSQL only, both explicit opt-ins, no memory fallback.
   try {
-    const job = await runPostgresOnce(env);
-    console.info(
-      JSON.stringify({
-        process: "worker",
-        repository: "postgresql",
-        status: job?.status ?? "empty_queue",
-        attempt: job?.attempt,
-      }),
-    );
-  } catch {
-    console.error("Worker operation failed");
+    await runWorkerDaemon({
+      env: process.env,
+      logger: {
+        info: (event, fields) =>
+          console.info(JSON.stringify({ process: "worker", event, ...fields })),
+        error: (event, fields) =>
+          console.error(JSON.stringify({ process: "worker", event, ...fields })),
+      },
+      onShutdown: (handler) => {
+        process.on("SIGINT", handler);
+        process.on("SIGTERM", handler);
+      },
+    });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Worker daemon configuration invalid");
     process.exitCode = 1;
   }
 } else {

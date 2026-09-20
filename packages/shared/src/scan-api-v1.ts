@@ -127,6 +127,11 @@ export const scanProblemDefinitionsV1 = Object.freeze({
     title: "Servizio non disponibile",
     detail: "Il servizio è temporaneamente non disponibile.",
   },
+  payload_too_large: {
+    status: 413,
+    title: "Contenuto troppo grande",
+    detail: "Il corpo della richiesta supera il limite di 16 KiB.",
+  },
 } as const);
 export const scanProblemCodeV1Schema = z.enum([
   "invalid_request",
@@ -135,6 +140,7 @@ export const scanProblemCodeV1Schema = z.enum([
   "scan_not_found",
   "internal_error",
   "service_unavailable",
+  "payload_too_large",
 ]);
 export const scanProblemV1Schema = z
   .strictObject({
@@ -146,6 +152,7 @@ export const scanProblemV1Schema = z
       z.literal(400),
       z.literal(404),
       z.literal(409),
+      z.literal(413),
       z.literal(500),
       z.literal(503),
     ]),

@@ -1,0 +1,121 @@
+import type { ScanResourceV1 } from "@site-compliance/shared/scan-api-v1";
+
+export const SCAN_STATUS_LABELS: Record<string, string> = {
+  queued: "In coda",
+  running: "In corso",
+  completed: "Completata",
+  partial: "Completata con limitazioni",
+  failed: "Non completata",
+};
+
+export const SCAN_PHASE_LABELS: Record<string, string> = {
+  waiting: "In attesa di elaborazione",
+  validating_target: "Verifica della destinazione",
+  collecting_evidence: "Raccolta delle osservazioni",
+  evaluating: "Valutazione dei controlli",
+  finalizing: "Finalizzazione del report",
+  completed: "Completata",
+};
+
+export const OUTCOME_LABELS: Record<string, string> = {
+  no_concern_observed: "Nessun rilievo osservato",
+  potential_concern: "Possibile aspetto di attenzione",
+  inconclusive: "Esito non determinato",
+  not_applicable: "Controllo non applicabile",
+  manual_review_required: "Richiede verifica umana",
+  technical_error: "Controllo non riuscito",
+};
+
+export const RISK_LABELS: Record<string, string> = {
+  none_detected: "Nessun rischio tecnico rilevato",
+  low: "Rischio tecnico basso",
+  medium: "Rischio tecnico medio",
+  high: "Rischio tecnico alto",
+  critical_review_required: "Verifica critica richiesta",
+};
+
+export const CONFIDENCE_LABELS: Record<string, string> = {
+  low: "Bassa",
+  medium: "Media",
+  high: "Alta",
+};
+
+export interface RuleRowView {
+  title: string;
+  jurisdiction: string;
+  outcome: string;
+  risk: string | null;
+  confidence: string;
+  requiresHumanReview: boolean;
+  suggestions: string[];
+}
+
+export interface FindingView {
+  title: string;
+  interpretation: string;
+  suggestions: string[];
+  questions: string[];
+}
+
+export interface ScanSummaryView {
+  counts: Record<string, number>;
+  maxRisk: string | null;
+  hasUndetermined: boolean;
+  requiresHumanReview: boolean;
+  limitations: string[];
+  rules: RuleRowView[];
+  findings: FindingView[];
+}
+
+export function isTerminalScan(resource: ScanResourceV1): boolean {
+  return (
+    resource.status === "completed" || resource.status === "partial" || resource.status === "failed"
+  );
+}
+
+/** Prudent, neutral projection for the UI. No raw evidence, artifacts or internal identifiers. */
+export function summarizeScanResource(resource: ScanResourceV1): ScanSummaryView | null {
+  if (resource.status !== "completed" && resource.status !== "partial") return null;
+  const report = resource.report;
+  const rules = new Map(report.rules.map((rule) => [rule.id, rule]));
+  const suggestionsByEvaluation = new Map(
+    report.findings.map((finding) => [finding.evaluationId, finding.suggestedCorrections]),
+  );
+  const rows: RuleRowView[] = report.evaluations.map((evaluation) => {
+    const rule = rules.get(evaluation.ruleId);
+    const suggestions = new Set<string>(suggestionsByEvaluation.get(evaluation.id) ?? []);
+    if (rule?.suggestedCorrection) suggestions.add(rule.suggestedCorrection);
+    return {
+      title: rule?.title ?? evaluation.ruleId,
+      jurisdiction: evaluation.jurisdiction.name,
+      outcome: OUTCOME_LABELS[evaluation.outcome] ?? evaluation.outcome,
+      risk: evaluation.risk !== null ? (RISK_LABELS[evaluation.risk] ?? evaluation.risk) : null,
+      confidence: CONFIDENCE_LABELS[evaluation.confidence] ?? evaluation.confidence,
+      requiresHumanReview: evaluation.requiresHumanReview,
+      suggestions: [...suggestions],
+    };
+  });
+  const findings: FindingView[] = report.findings.map((finding) => ({
+    title: finding.title,
+    interpretation: finding.interpretation,
+    suggestions: finding.suggestedCorrections,
+    questions: finding.humanReviewQuestions,
+  }));
+  const summary = report.evaluationRun?.summary;
+  const fallbackCounts: Record<string, number> = {};
+  for (const item of report.evaluations)
+    fallbackCounts[item.outcome] = (fallbackCounts[item.outcome] ?? 0) + 1;
+  return {
+    counts: summary ? { ...summary.counts } : fallbackCounts,
+    maxRisk: summary?.maxTechnicalRisk
+      ? (RISK_LABELS[summary.maxTechnicalRisk] ?? summary.maxTechnicalRisk)
+      : null,
+    hasUndetermined: summary ? summary.hasUndetermined : false,
+    requiresHumanReview: summary
+      ? summary.requiresHumanReview
+      : rows.some((row) => row.requiresHumanReview),
+    limitations: report.limitations,
+    rules: rows,
+    findings,
+  };
+}

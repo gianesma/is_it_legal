@@ -3,6 +3,14 @@ import { z } from "zod";
 const base = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
 });
+/** Explicit opt-in only: HTTP scan routes answer a generic 404 unless "true". */
+const scanApiEnabled = z
+  .enum(["true", "false"])
+  .default("false")
+  .transform((value) => value === "true");
+const web = base.extend({
+  SCAN_API_ENABLED: scanApiEnabled,
+});
 const databaseUrl = z.preprocess(
   (value) => (value === "" ? undefined : value),
   z.url({ protocol: /^postgres(?:ql)?$/ }).optional(),
@@ -27,6 +35,10 @@ const worker = base
     SCAN_LEASE_MS: scanLeaseDurationSchema,
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(2),
     SCAN_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(60).default(10),
+    /** Explicit opt-in: the persistent daemon loop refuses to start without it. */
+    WORKER_RUN_DAEMON: scanApiEnabled,
+    /** Explicit opt-in for real network collection; egress isolation is still required. */
+    SCAN_NETWORK_ENABLED: scanApiEnabled,
   })
   .superRefine((value, context) => {
     if (value.SCAN_REPOSITORY === "postgresql" && !value.DATABASE_URL)
@@ -44,7 +56,7 @@ function parseEnv<T>(schema: z.ZodType<T>, input: unknown): T {
 }
 
 export function parseWebEnv(input: unknown) {
-  return parseEnv(base, input);
+  return parseEnv(web, input);
 }
 export function parseWorkerEnv(input: unknown) {
   return parseEnv(worker, input);

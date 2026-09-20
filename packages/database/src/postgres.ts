@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import {
   canonicalSubmissionKey,
+  clientScopeHashSchema,
   managedScanJobSchema,
   opaqueJobIdSchema,
   idempotencyKeySchema,
@@ -38,9 +39,9 @@ export function createPostgresScanRepository(
   options: { leaseMs?: number } = {},
 ): ScanRepository {
   const leaseMs = scanLeaseDurationSchema.parse(options.leaseMs);
-  async function read(query: string, value: string) {
+  async function read(query: string, ...values: string[]) {
     return inTransaction(pool, async (client) => {
-      const result = await client.query<Record<string, unknown>>(query, [value]);
+      const result = await client.query<Record<string, unknown>>(query, values);
       return result.rows[0] ? decodeJobRow(result.rows[0]) : null;
     });
   }
@@ -108,14 +109,15 @@ export function createPostgresScanRepository(
       return inTransaction(pool, async (client) => {
         const saved = await client.query<Record<string, unknown>>(
           `INSERT INTO scan_jobs
-          (id, request, request_fingerprint, idempotency_key, catalog_version, status, phase, attempt, created_at, updated_at)
-          VALUES ($1, $2::jsonb, $3, $4, $5, 'queued', 'waiting', 0, $6, $6)
-          ON CONFLICT (idempotency_key) DO NOTHING RETURNING *`,
+          (id, request, request_fingerprint, idempotency_key, client_scope_hash, catalog_version, status, phase, attempt, created_at, updated_at)
+          VALUES ($1, $2::jsonb, $3, $4, $5, $6, 'queued', 'waiting', 0, $7, $7)
+          ON CONFLICT (COALESCE(client_scope_hash, ''), idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING *`,
           [
             job.id,
             JSON.stringify(job.request),
             submissionFingerprint(job),
             job.idempotencyKey ?? null,
+            job.clientScopeHash ?? null,
             job.catalogVersion,
             job.createdAt,
           ],
@@ -123,8 +125,8 @@ export function createPostgresScanRepository(
         if (saved.rows[0]) return { status: "created", job: decodeJobRow(saved.rows[0]) };
         // At READ COMMITTED this new statement sees the winner after ON CONFLICT waited for it.
         const previous = await client.query<Record<string, unknown>>(
-          "SELECT * FROM scan_jobs WHERE idempotency_key = $1",
-          [job.idempotencyKey],
+          "SELECT * FROM scan_jobs WHERE idempotency_key = $1 AND COALESCE(client_scope_hash, '') = $2",
+          [job.idempotencyKey, job.clientScopeHash ?? ""],
         );
         if (!previous.rows[0]) throw new DatabaseOperationError();
         const existing = decodeJobRow(previous.rows[0]);
@@ -136,9 +138,14 @@ export function createPostgresScanRepository(
     async findJob(id) {
       return read("SELECT * FROM scan_jobs WHERE id = $1", id);
     },
-    async findByIdempotencyKey(key) {
+    async findByIdempotencyKey(clientScopeHash, key) {
       idempotencyKeySchema.parse(key);
-      return read("SELECT * FROM scan_jobs WHERE idempotency_key = $1", key);
+      if (clientScopeHash != null) clientScopeHashSchema.parse(clientScopeHash);
+      return read(
+        "SELECT * FROM scan_jobs WHERE idempotency_key = $1 AND COALESCE(client_scope_hash, '') = $2",
+        key,
+        clientScopeHash ?? "",
+      );
     },
     async claimNext(claimedAt, token) {
       managedScanJobSchema.shape.updatedAt.parse(claimedAt);

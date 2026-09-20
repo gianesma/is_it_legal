@@ -137,6 +137,7 @@ describe("PostgreSQL boundary offline", () => {
     expect((await loadMigrations()).map((item) => item.name)).toEqual([
       "001_scan_jobs.sql",
       "002_monotone_transitions.sql",
+      "003_client_scope.sql",
     ]);
   });
   it("creates a bounded lazy pool and closes without making a database connection", async () => {

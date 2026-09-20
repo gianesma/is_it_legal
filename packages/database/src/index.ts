@@ -22,7 +22,8 @@ export type JobMutationResult =
 export interface ScanRepository {
   createJob(job: ManagedScanJob): Promise<CreateJobResult>;
   findJob(id: string): Promise<ManagedScanJob | null>;
-  findByIdempotencyKey(key: string): Promise<ManagedScanJob | null>;
+  /** Idempotency is unique per (clientScopeHash, key); a null scope means legacy global scope. */
+  findByIdempotencyKey(clientScopeHash: string | null, key: string): Promise<ManagedScanJob | null>;
   claimNext(claimedAt: string, token: string): Promise<ScanClaim | null>;
   renewLease(id: string, token: string): Promise<JobMutationResult>;
   updatePhase(
