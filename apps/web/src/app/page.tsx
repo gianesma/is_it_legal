@@ -4,7 +4,17 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { AUDIT_DISCLAIMER, PRODUCT_NAME } from "@site-compliance/shared";
 import type { ScanResourceV1 } from "@site-compliance/shared/scan-api-v1";
-import { Button, Field } from "@site-compliance/ui";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Field,
+  Select,
+  Section,
+  Steps,
+  TextInput,
+} from "@site-compliance/ui";
 import { readScan, submitScan } from "../lib/scan-ui/client";
 import { watchScan } from "../lib/scan-ui/polling";
 import { SUPPORTED_COUNTRIES } from "../lib/scan-ui/countries";
@@ -25,7 +35,92 @@ type Flow =
   | { kind: "done"; resource: ScanResourceV1; summary: ScanSummaryView | null }
   | { kind: "message"; level: "info" | "error"; text: string; scanId?: string };
 
-const inputClass = "w-full rounded border border-slate-300 bg-white px-3 py-2 text-base";
+/** Scan lifecycle progression, shared by the status area. */
+const PHASE_ORDER = [
+  "waiting",
+  "validating_target",
+  "collecting_evidence",
+  "evaluating",
+  "finalizing",
+] as const;
+
+function phaseIndexOf(phase: string): number {
+  const index = PHASE_ORDER.indexOf(phase as (typeof PHASE_ORDER)[number]);
+  return index === -1 ? 0 : index;
+}
+
+function statusBadgeVariant(status: string) {
+  if (status === "completed") return "ok" as const;
+  if (status === "partial") return "warn" as const;
+  if (status === "failed") return "danger" as const;
+  if (status === "running") return "brand" as const;
+  return "info" as const;
+}
+
+/** Minimal local brand mark: a document page under a scan line, sober and technical. */
+function BrandMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-8 w-8 text-brand" aria-hidden="true" focusable="false">
+      <rect
+        x="3"
+        y="4"
+        width="18"
+        height="16"
+        rx="3"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      />
+      <path d="M7 12h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <circle
+        cx="14"
+        cy="12"
+        r="2.2"
+        fill="var(--color-brand-subtle)"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+    </svg>
+  );
+}
+
+const HOW_IT_WORKS = [
+  {
+    title: "Indirizzo del sito",
+    text: "L'URL HTTPS di un sito pubblicamente accessibile da verificare.",
+  },
+  {
+    title: "Sede e mercati",
+    text: "Il paese della sede legale e i mercati di destinazione, incluso l'ambito worldwide.",
+  },
+  {
+    title: "Scansione e report",
+    text: "La verifica tecnica procede con lo stato visibile in questa pagina: osservazioni, regole applicate, limiti e aspetti che richiedono una verifica umana.",
+  },
+] as const;
+
+const WHAT_WE_CHECK = [
+  {
+    title: "HTTPS e destinazione",
+    text: "Validazione dell'indirizzo, connessione sicura e redirezioni verso la stessa origine.",
+  },
+  {
+    title: "Informativa privacy",
+    text: "Presenza e reperibilità delle informative privacy e delle pagine dedicate.",
+  },
+  {
+    title: "Cookie e consenso",
+    text: "Indizi statici su banner, preferenze e controlli: mai una prova di consenso valido.",
+  },
+  {
+    title: "Dati aziendali",
+    text: "Osservazioni di presenza su ragione sociale, contatti e riferimenti identificativi.",
+  },
+  {
+    title: "Moduli di contatto",
+    text: "Classificazione statica dei moduli e dei riferimenti privacy adiacenti.",
+  },
+] as const;
 
 export default function HomePage() {
   const [url, setUrl] = useState("");
@@ -137,143 +232,230 @@ export default function HomePage() {
   }
 
   return (
-    <main className="mx-auto max-w-2xl px-6 py-16">
-      <p className="mb-3 text-sm text-slate-600">Base di sviluppo · applicazione attiva</p>
-      <h1 className="break-words text-3xl font-semibold">{PRODUCT_NAME}</h1>
-      <p className="mt-4 leading-relaxed text-slate-700">
-        Audit tecnico di siti web pubblicamente accessibili: fatti osservati, prove, regole
-        applicate e possibili rischi di non conformità, con indicazione degli elementi che
-        richiedono una verifica umana.
-      </p>
-      <form
-        onSubmit={onSubmit}
-        className="mt-8 space-y-5 rounded border border-slate-200 bg-white p-6"
-        aria-describedby="scan-status"
-      >
-        <Field id="website-url" label="URL del sito">
-          <input
-            id="website-url"
-            name="url"
-            type="url"
-            value={url}
-            onChange={(event) => setUrl(event.target.value)}
-            placeholder="https://example.com"
-            autoComplete="url"
-            className={inputClass}
-          />
-        </Field>
-        <Field id="legal-country" label="Paese della sede legale">
-          <select
-            id="legal-country"
-            className={inputClass}
-            value={operatorCountry}
-            onChange={(event) => setOperatorCountry(event.target.value)}
-          >
-            {SUPPORTED_COUNTRIES.map((country) => (
-              <option key={country.code} value={country.code}>
-                {country.name} ({country.code})
-              </option>
-            ))}
-          </select>
-        </Field>
-        <fieldset className="space-y-3">
-          <legend className="block text-sm font-medium">Paesi o mercati di destinazione</legend>
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={worldwide}
-              onChange={(event) => {
-                setWorldwide(event.target.checked);
-                if (event.target.checked) setMarketCodes([]);
-              }}
-              className="mt-0.5"
-            />
-            <span>
-              Mercato mondiale (worldwide)
-              <span className="block text-xs text-slate-500">
-                Ambito esteso soggetto a revisione: non significa copertura mondiale.
-              </span>
-            </span>
-          </label>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
-            {SUPPORTED_COUNTRIES.map((country) => (
-              <label key={country.code} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  disabled={worldwide}
-                  checked={marketCodes.includes(country.code)}
-                  onChange={(event) =>
-                    setMarketCodes((codes) =>
-                      event.target.checked
-                        ? [...codes, country.code]
-                        : codes.filter((code) => code !== country.code),
-                    )
-                  }
-                  className="mt-0.5"
-                />
-                <span>
-                  {country.name} ({country.code})
-                </span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <div className="space-y-3">
-          <Button type="submit" disabled={!canSubmit}>
-            {busy ? "Scansione in corso…" : "Avvia scansione"}
-          </Button>
-          <div id="scan-status" aria-live="polite" className="text-sm text-slate-600">
-            {flow.kind === "submitting" && <p role="status">Invio della richiesta…</p>}
-            {flow.kind === "watching" && (
-              <p role="status">
-                {flow.resource
-                  ? `Stato: ${SCAN_STATUS_LABELS[flow.resource.status] ?? flow.resource.status} — ${
-                      SCAN_PHASE_LABELS[flow.resource.phase] ?? flow.resource.phase
-                    }`
-                  : "Richiesta accettata, in attesa dello stato…"}
-              </p>
-            )}
-            {flow.kind === "message" && (
-              <div
-                role={flow.level === "error" ? "alert" : "status"}
-                className={flow.level === "error" ? "font-medium" : undefined}
-              >
-                <p>{flow.text}</p>
-                {flow.scanId && (
-                  <Button
-                    type="button"
-                    onClick={() => void startWatching(flow.scanId ?? "")}
-                    className="mt-2"
-                  >
-                    Aggiorna stato
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
+    <main className="mx-auto max-w-3xl px-4 pb-16 sm:px-6">
+      <header className="flex items-center gap-3 border-b border-border py-5">
+        <BrandMark />
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-faint">
+            Base di sviluppo · applicazione attiva
+          </p>
+          <p className="font-semibold text-ink">{PRODUCT_NAME}</p>
         </div>
-      </form>
+      </header>
+
+      <section className="py-10 sm:py-12">
+        <h1 className="max-w-xl break-words text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
+          {PRODUCT_NAME}
+        </h1>
+        <p className="mt-4 max-w-2xl leading-relaxed text-muted">
+          Audit tecnico di siti web pubblicamente accessibili: fatti osservati, prove, regole
+          applicate e possibili rischi di non conformità, con indicazione degli elementi che
+          richiedono una verifica umana.
+        </p>
+      </section>
+
+      <Card className="p-5 sm:p-6">
+        <form onSubmit={onSubmit} className="space-y-5" aria-describedby="scan-status">
+          <Field id="website-url" label="URL del sito">
+            <TextInput
+              id="website-url"
+              name="url"
+              type="url"
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+              placeholder="https://example.com"
+              autoComplete="url"
+            />
+          </Field>
+          <Field id="legal-country" label="Paese della sede legale">
+            <Select
+              id="legal-country"
+              value={operatorCountry}
+              onChange={(event) => setOperatorCountry(event.target.value)}
+            >
+              {SUPPORTED_COUNTRIES.map((country) => (
+                <option key={country.code} value={country.code}>
+                  {country.name} ({country.code})
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <fieldset className="space-y-3">
+            <legend className="block text-sm font-medium text-ink">
+              Paesi o mercati di destinazione
+            </legend>
+            <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border border-border bg-background px-3 py-2.5 transition-colors duration-150 has-checked:border-brand has-checked:bg-brand-subtle">
+              <input
+                type="checkbox"
+                checked={worldwide}
+                onChange={(event) => {
+                  setWorldwide(event.target.checked);
+                  if (event.target.checked) setMarketCodes([]);
+                }}
+                className="mt-0.5 h-5 w-5 accent-brand"
+              />
+              <span className="text-sm text-ink">
+                Mercato mondiale (worldwide)
+                <span className="block text-xs leading-relaxed text-muted">
+                  Ambito esteso soggetto a revisione: non significa copertura mondiale.
+                </span>
+              </span>
+            </label>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+              {SUPPORTED_COUNTRIES.map((country) => (
+                <label
+                  key={country.code}
+                  className="flex min-h-11 cursor-pointer items-center gap-2 rounded px-1 text-sm text-ink"
+                >
+                  <input
+                    type="checkbox"
+                    disabled={worldwide}
+                    checked={marketCodes.includes(country.code)}
+                    onChange={(event) =>
+                      setMarketCodes((codes) =>
+                        event.target.checked
+                          ? [...codes, country.code]
+                          : codes.filter((code) => code !== country.code),
+                      )
+                    }
+                    className="h-5 w-5 shrink-0 accent-brand"
+                  />
+                  <span className="truncate">
+                    {country.name} ({country.code})
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <div className="space-y-3">
+            <Button
+              type="submit"
+              disabled={!canSubmit}
+              loading={busy}
+              size="lg"
+              className="w-full sm:w-auto"
+            >
+              {busy ? "Scansione in corso…" : "Avvia scansione"}
+            </Button>
+            <div id="scan-status" aria-live="polite" className="text-sm text-muted">
+              {flow.kind === "submitting" && <p role="status">Invio della richiesta…</p>}
+              {flow.kind === "watching" && (
+                <div className="space-y-4">
+                  {flow.resource && (
+                    <Steps
+                      steps={PHASE_ORDER.map((phase) => ({
+                        id: phase,
+                        label: SCAN_PHASE_LABELS[phase] ?? phase,
+                      }))}
+                      current={phaseIndexOf(flow.resource.phase)}
+                    />
+                  )}
+                  <p role="status">
+                    {flow.resource
+                      ? `Stato: ${SCAN_STATUS_LABELS[flow.resource.status] ?? flow.resource.status} — ${
+                          SCAN_PHASE_LABELS[flow.resource.phase] ?? flow.resource.phase
+                        }`
+                      : "Richiesta accettata, in attesa dello stato…"}
+                  </p>
+                </div>
+              )}
+              {flow.kind === "message" && (
+                <Alert
+                  variant={flow.level === "error" ? "danger" : "info"}
+                  role={flow.level === "error" ? "alert" : "status"}
+                  className="mt-1"
+                >
+                  <p>{flow.text}</p>
+                  {flow.scanId && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void startWatching(flow.scanId ?? "")}
+                      className="mt-3"
+                    >
+                      Aggiorna stato
+                    </Button>
+                  )}
+                </Alert>
+              )}
+            </div>
+          </div>
+        </form>
+      </Card>
+
       {flow.kind === "done" && (
-        <section
+        <Card
           aria-labelledby="result-title"
           aria-live="polite"
-          className="mt-8 space-y-5 rounded border border-slate-200 bg-white p-6"
+          className="mt-6 space-y-5 p-5 sm:p-6"
         >
-          <h2 id="result-title" className="text-lg font-medium">
-            Risultato: {SCAN_STATUS_LABELS[flow.resource.status] ?? flow.resource.status}
-          </h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 id="result-title" className="text-lg font-semibold text-ink">
+              Risultato: {SCAN_STATUS_LABELS[flow.resource.status] ?? flow.resource.status}
+            </h2>
+            <Badge variant={statusBadgeVariant(flow.resource.status)}>
+              {SCAN_STATUS_LABELS[flow.resource.status] ?? flow.resource.status}
+            </Badge>
+          </div>
           {flow.summary ? (
             <ResultView summary={flow.summary} />
           ) : (
-            <p className="text-sm leading-relaxed text-slate-700">
+            <p className="text-sm leading-relaxed text-muted">
               {flow.resource.status === "failed" && flow.resource.error
                 ? flow.resource.error.message
                 : "La scansione non ha prodotto un report consultabile."}
             </p>
           )}
-        </section>
+        </Card>
       )}
-      <p className="mt-6 text-sm leading-relaxed text-slate-600">{AUDIT_DISCLAIMER}</p>
+
+      <Section
+        title="Come funziona"
+        className="mt-12"
+        lede="Tre passaggi, nessuna configurazione: la scansione si occupa da sola della raccolta tecnica."
+      >
+        <ol className="grid gap-4 sm:grid-cols-3">
+          {HOW_IT_WORKS.map((step, index) => (
+            <li key={step.title}>
+              <Card className="h-full p-4">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-subtle text-sm font-semibold text-brand">
+                  {index + 1}
+                </span>
+                <h3 className="mt-3 text-sm font-semibold text-ink">{step.title}</h3>
+                <p className="mt-1 text-sm leading-relaxed text-muted">{step.text}</p>
+              </Card>
+            </li>
+          ))}
+        </ol>
+      </Section>
+
+      <Section
+        title="Cosa controlliamo"
+        className="mt-12"
+        lede="Osservazioni statiche e tecniche raccolte dalle pagine pubbliche del sito: nessun verdetto legale, solo indicatori e limiti documentati."
+      >
+        <ul className="grid gap-3 sm:grid-cols-2">
+          {WHAT_WE_CHECK.map((item) => (
+            <li key={item.title}>
+              <Card className="h-full p-4">
+                <h3 className="text-sm font-semibold text-ink">{item.title}</h3>
+                <p className="mt-1 text-sm leading-relaxed text-muted">{item.text}</p>
+              </Card>
+            </li>
+          ))}
+        </ul>
+      </Section>
+
+      <Alert variant="warn" title="Analisi tecnica, non consulenza legale" className="mt-12">
+        <p>{AUDIT_DISCLAIMER}</p>
+      </Alert>
+
+      <footer className="mt-12 border-t border-border pt-6 text-sm text-muted">
+        <p className="font-medium text-ink">{PRODUCT_NAME}</p>
+        <p className="mt-1">Base di sviluppo · applicazione attiva</p>
+      </footer>
     </main>
   );
 }
@@ -281,7 +463,7 @@ export default function HomePage() {
 function ResultView({ summary }: { summary: ScanSummaryView }) {
   return (
     <div className="space-y-5 text-sm leading-relaxed">
-      <p className="text-slate-700">
+      <p className="text-muted">
         {summary.maxRisk
           ? `Rischio tecnico più alto osservato: ${summary.maxRisk}.`
           : "Nessun rischio tecnico osservato."}
@@ -289,35 +471,33 @@ function ResultView({ summary }: { summary: ScanSummaryView }) {
       </p>
       <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {Object.entries(OUTCOME_LABELS).map(([outcome, label]) => (
-          <li key={outcome} className="rounded border border-slate-200 px-3 py-2">
-            <span className="block text-xs text-slate-500">{label}</span>
-            <span className="block text-lg font-semibold">{summary.counts[outcome] ?? 0}</span>
+          <li key={outcome} className="rounded-md border border-border bg-background px-3 py-2">
+            <span className="block text-xs text-muted">{label}</span>
+            <span className="block text-lg font-semibold text-ink">
+              {summary.counts[outcome] ?? 0}
+            </span>
           </li>
         ))}
       </ul>
       {summary.rules.length > 0 && (
         <div>
-          <h3 className="font-medium">Controlli</h3>
+          <h3 className="font-semibold text-ink">Controlli</h3>
           <ul className="mt-2 space-y-3">
             {summary.rules.map((row) => (
-              <li key={row.title} className="rounded border border-slate-200 p-3">
-                <p className="font-medium">
+              <li key={row.title} className="rounded-md border border-border p-3">
+                <p className="font-medium text-ink">
                   {row.title}
-                  <span className="block text-xs font-normal text-slate-500">
-                    {row.jurisdiction}
-                  </span>
+                  <span className="block text-xs font-normal text-muted">{row.jurisdiction}</span>
                 </p>
-                <p>
+                <p className="text-muted">
                   Esito: {row.outcome}
                   {row.risk && ` · ${row.risk}`} · Confidenza: {row.confidence}
                   {row.requiresHumanReview && (
-                    <span className="ml-1 font-medium text-slate-700">
-                      · Richiede verifica umana
-                    </span>
+                    <span className="ml-1 font-medium text-ink">· Richiede verifica umana</span>
                   )}
                 </p>
                 {row.suggestions.length > 0 && (
-                  <ul className="mt-1 list-disc pl-5">
+                  <ul className="mt-1 list-disc pl-5 text-muted">
                     {row.suggestions.map((suggestion) => (
                       <li key={suggestion}>{suggestion}</li>
                     ))}
@@ -330,14 +510,14 @@ function ResultView({ summary }: { summary: ScanSummaryView }) {
       )}
       {summary.findings.length > 0 && (
         <div>
-          <h3 className="font-medium">Osservazioni</h3>
+          <h3 className="font-semibold text-ink">Osservazioni</h3>
           <ul className="mt-2 space-y-2">
             {summary.findings.map((finding) => (
-              <li key={finding.title} className="rounded border border-slate-200 p-3">
-                <p className="font-medium">{finding.title}</p>
-                <p>{finding.interpretation}</p>
+              <li key={finding.title} className="rounded-md border border-border p-3">
+                <p className="font-medium text-ink">{finding.title}</p>
+                <p className="text-muted">{finding.interpretation}</p>
                 {finding.suggestions.length > 0 && (
-                  <ul className="mt-1 list-disc pl-5">
+                  <ul className="mt-1 list-disc pl-5 text-muted">
                     {finding.suggestions.map((suggestion) => (
                       <li key={suggestion}>{suggestion}</li>
                     ))}
@@ -350,8 +530,8 @@ function ResultView({ summary }: { summary: ScanSummaryView }) {
       )}
       {summary.limitations.length > 0 && (
         <div>
-          <h3 className="font-medium">Limiti della raccolta</h3>
-          <ul className="mt-1 list-disc pl-5">
+          <h3 className="font-semibold text-ink">Limiti della raccolta</h3>
+          <ul className="mt-1 list-disc pl-5 text-muted">
             {summary.limitations.map((limitation) => (
               <li key={limitation}>{limitation}</li>
             ))}

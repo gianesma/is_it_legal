@@ -1,9 +1,83 @@
 @import "tailwindcss";
 @source "../../../../packages/ui/src";
 
+/* ---------------------------------------------------------------------------
+ * Design tokens — MVP design system.
+ * Sober editorial look for a technical product: near-neutral surfaces, one deep
+ * ink-blue brand, subtle borders and shadows, and accessible status colors that
+ * always travel with a text label (color is never the only signal). Every pair
+ * below meets WCAG AA for normal text on its intended background.
+ * ------------------------------------------------------------------------- */
+
+@theme {
+  /* Surfaces and text */
+  --color-background: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-ink: #17202e;
+  --color-muted: #55607a;
+  --color-faint: #6b7488;
+  --color-border: #d9dfe9;
+  --color-border-strong: #b7c1d4;
+
+  /* Brand */
+  --color-brand: #1c4d76;
+  --color-brand-strong: #163c5d;
+  --color-brand-subtle: #e9f0f6;
+  --color-brand-border: #bcd2e4;
+
+  /* Status: info / warning / danger / success */
+  --color-info: #2b5c8a;
+  --color-info-subtle: #e8f0f7;
+  --color-info-border: #c2d7ea;
+  --color-warn: #8a5a10;
+  --color-warn-subtle: #f8f1e2;
+  --color-warn-border: #e6d4ab;
+  --color-danger: #9d3a2e;
+  --color-danger-subtle: #f9eae8;
+  --color-danger-border: #e7c3bd;
+  --color-ok: #1d6e4a;
+  --color-ok-subtle: #e6f2eb;
+  --color-ok-border: #bcdcc8;
+
+  /* Focus */
+  --color-focus: #0d6fc9;
+
+  /* Shape and elevation */
+  --radius-card: 12px;
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.05), 0 1px 3px rgb(16 24 40 / 0.05);
+  --shadow-raise: 0 2px 4px rgb(16 24 40 / 0.06), 0 6px 16px rgb(16 24 40 / 0.06);
+
+  /* Typography: local/system only, never remote assets */
+  --font-sans:
+    ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+}
+
+/* ---------------------------------------------------------------------------
+ * Base
+ * ------------------------------------------------------------------------- */
+
 body {
   margin: 0;
-  background: #f8fafc;
-  color: #172033;
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-background);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Heavy motion is off by design; the only transitions are 150ms color fades, and they are
+ * disabled entirely for users who ask for reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
