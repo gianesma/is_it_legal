@@ -11,6 +11,7 @@ import { createMemoryScanRepository } from "@site-compliance/database";
 import { createPostgresPool } from "@site-compliance/database/postgres";
 import type { ScanApiApplication, ScanApiRequest } from "./scan-api";
 import {
+  correlationIdFor,
   createScanApiHandlers,
   MAX_SCAN_API_BODY_BYTES,
   SCAN_CLIENT_COOKIE_MAX_AGE_SECONDS,
@@ -561,5 +562,30 @@ describe("postgres isolation", () => {
     });
     await expect(composition.loadApplication()).resolves.toBeNull();
     await expect(composition.loadApplication()).resolves.toBeNull();
+  });
+});
+
+describe("correlation ids", () => {
+  it("echoes a strict inbound header and replaces anything else with a fresh value", () => {
+    expect(correlationIdFor(new Headers({ "X-Correlation-Id": "request-abc.123_45" }))).toBe(
+      "request-abc.123_45",
+    );
+    for (const invalid of ["", "short", "with space", "x".repeat(65), "with/slash"])
+      expect(correlationIdFor(new Headers({ "X-Correlation-Id": invalid }))).toMatch(
+        /^[A-Za-z0-9._-]{8,64}$/,
+      );
+    expect(correlationIdFor(new Headers())).toMatch(/^[A-Za-z0-9._-]{8,64}$/);
+  });
+  it("returns the correlation on every scan API response, disabled included", async () => {
+    const { handlers } = makeHandlers();
+    const created = await handlers.create(postRequest(validBody));
+    expect(created.headers.get("X-Correlation-Id")).toMatch(/^[A-Za-z0-9._-]{8,64}$/);
+    const echoed = await handlers.create(
+      postRequest(validBody, { "X-Correlation-Id": "inbound-request-id" }),
+    );
+    expect(echoed.headers.get("X-Correlation-Id")).toBe("inbound-request-id");
+    const disabled = makeHandlers({ enabled: false }).handlers;
+    const off = await disabled.create(postRequest(validBody));
+    expect(off.headers.get("X-Correlation-Id")).toMatch(/^[A-Za-z0-9._-]{8,64}$/);
   });
 });

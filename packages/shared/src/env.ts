@@ -68,6 +68,11 @@ const worker = base
     SCAN_NETWORK_ENABLED: scanApiEnabled,
     /** Local/test-only deterministic offline executor; refused in production. */
     WORKER_FIXTURE_EXECUTOR: scanApiEnabled,
+    /** Optional health server, disabled by default; loopback bind only. */
+    WORKER_HEALTH_ENABLED: scanApiEnabled,
+    WORKER_HEALTH_HOST: z.enum(["127.0.0.1", "::1", "localhost"]).default("127.0.0.1"),
+    /** 0 binds an ephemeral port (tests); explicit ports must be validated by the operator. */
+    WORKER_HEALTH_PORT: z.coerce.number().int().min(0).max(65535).default(0),
   })
   .superRefine((value, context) => {
     if (value.SCAN_REPOSITORY === "postgresql" && !value.DATABASE_URL)

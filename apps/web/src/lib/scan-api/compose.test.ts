@@ -51,6 +51,7 @@ function makeEntryFactory(overrides: { failures?: number; delayMs?: number } = {
         submit: (input: unknown) => application.submit(input),
         read: (id: unknown, clientScopeHash: string) => application.read(id, clientScopeHash),
       },
+      checkReadiness: async () => true,
       dispose: async () => {
         disposed++;
       },
@@ -82,6 +83,19 @@ describe("createSharedScanApiComposition", () => {
     await expect(composition.loadApplication()).resolves.toBeNull();
     await expect(composition.loadApplication()).resolves.not.toBeNull();
     await expect(composition.loadApplication()).resolves.not.toBeNull();
+    expect(factory.createEntry).toHaveBeenCalledTimes(2);
+  });
+
+  it("reuses the shared pool for readiness and retries after recovery", async () => {
+    const factory = makeEntryFactory({ failures: 1 });
+    const composition = createSharedScanApiComposition({
+      env: () => ({}),
+      createEntry: factory.createEntry,
+    });
+    expect(await composition.checkReadiness()).toBe(false);
+    expect(await composition.checkReadiness()).toBe(true);
+    expect(await composition.checkReadiness()).toBe(true);
+    expect(await composition.loadApplication()).not.toBeNull();
     expect(factory.createEntry).toHaveBeenCalledTimes(2);
   });
 

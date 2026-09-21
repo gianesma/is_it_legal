@@ -22,6 +22,7 @@ import type { ScanQuotaConfig } from "./quotas.js";
 export { createPostgresPool } from "./postgres-pool.js";
 export { runScanRetention } from "./retention.js";
 export type { ScanRetentionConfig, ScanRetentionOutcome } from "./retention.js";
+export { checkScanDatabaseReadiness } from "./readiness.js";
 
 /** Serializes scan creation across processes; the migration lock uses a different key. */
 const SCAN_CREATION_LOCK = 1935892851;

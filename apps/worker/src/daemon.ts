@@ -8,6 +8,7 @@ import { createScanExecutor } from "./executor.js";
 import { createOfflineFixtureExecutor } from "./run-once.js";
 import { abortableSleep, runWorkerLoop } from "./loop.js";
 import type { WorkerLogger } from "./loop.js";
+import type { WorkerHealthController } from "./health.js";
 
 export type ParsedWorkerEnv = ReturnType<typeof parseWorkerEnv>;
 
@@ -28,6 +29,8 @@ export interface WorkerDaemonDependencies {
   logger: WorkerLogger;
   onShutdown(handler: () => void): void;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** Optional health controller: readiness follows the daemon lifecycle exactly. */
+  health?: WorkerHealthController;
 }
 
 /** PostgreSQL-only persistent loop. Opt-ins are validated before any connection is opened. */
@@ -44,6 +47,7 @@ export async function runWorkerDaemon(deps: WorkerDaemonDependencies): Promise<v
   const clock = () => new Date().toISOString();
   try {
     const repository = createPostgresScanRepository(pool, { leaseMs: env.SCAN_LEASE_MS });
+    deps.health?.setState("ready");
     await runWorkerLoop({
       repository,
       executor:
@@ -57,9 +61,10 @@ export async function runWorkerDaemon(deps: WorkerDaemonDependencies): Promise<v
       heartbeatMs: Math.max(1000, Math.floor(env.SCAN_LEASE_MS / 2)),
     });
   } finally {
-    // Shutdown: stop claiming, abort the active scan, close the pool; the job
-    // stays running in PostgreSQL and becomes claimable again at lease expiry.
+    // Shutdown: readiness drops immediately, then claiming stops, the active scan is aborted
+    // and the pool closes; the job stays recoverable at lease expiry.
+    deps.health?.setState("stopping");
     await pool.end();
-    deps.logger.info("worker_stopped");
+    deps.logger.info("shutdown", { process: "worker" });
   }
 }

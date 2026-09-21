@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parsePostgresEnv, parseTestDatabaseEnv } from "@site-compliance/shared";
+import {
+  MIGRATION_EXPECTATIONS,
+  parsePostgresEnv,
+  parseTestDatabaseEnv,
+} from "@site-compliance/shared";
 import { decodeJobRow, submissionFingerprint } from "./postgres-mapping.js";
 import { prepareMigrations, loadMigrations } from "./migrations.js";
 import { createPostgresPool } from "./postgres-pool.js";
@@ -144,6 +148,10 @@ describe("PostgreSQL boundary offline", () => {
       "007_scan_quota_counters.sql",
       "008_retention_indexes.sql",
     ]);
+  });
+  it("keeps the shared readiness snapshot byte-identical to the packaged migrations", async () => {
+    const packaged = (await loadMigrations()).map(({ name, checksum }) => ({ name, checksum }));
+    expect(packaged).toEqual([...MIGRATION_EXPECTATIONS]);
   });
   it("creates a bounded lazy pool and closes without making a database connection", async () => {
     const pool = createPostgresPool({ DATABASE_URL: "postgresql://localhost/offline" });

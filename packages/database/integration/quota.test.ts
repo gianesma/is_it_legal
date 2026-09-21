@@ -48,9 +48,11 @@ describe("PostgreSQL quota persistence and atomicity", () => {
     expect(client?.key).toBe(scope);
     expect(origin?.key).not.toContain("example.com");
     expect(JSON.stringify(rows.rows)).not.toContain("https://example.com");
-    // No IP column or value exists anywhere in the quota structure.
+    // No IP column or value exists anywhere in the quota structure. The system catalog is not
+    // filtered by search_path, so the sandbox schema is named explicitly: a migrated public
+    // schema can hold a different table with the same name, and it is not the one under test.
     const columns = await admin.query(
-      "SELECT column_name FROM information_schema.columns WHERE table_name = 'scan_quota_counters'",
+      "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'scan_quota_counters'",
     );
     expect(columns.rows.map((row) => row.column_name).sort()).toEqual([
       "count",

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { managedScanJobSchema } from "@site-compliance/shared";
-import type { ManagedScanJob, ScanRequest } from "@site-compliance/shared";
+import { createStructuredLogger, managedScanJobSchema } from "@site-compliance/shared";
+import type { ManagedScanJob, ObservabilityEntry, ScanRequest } from "@site-compliance/shared";
 import { createMemoryScanRepository } from "@site-compliance/database";
 import type { ScanReport } from "@site-compliance/shared";
 import { evaluateCollectedEvidence } from "./evaluate.js";
@@ -87,17 +87,12 @@ const flush = async (rounds = 12) => {
 };
 
 function makeLogger() {
-  const events: {
-    level: string;
-    event: string;
-    fields?: Record<string, string | number | boolean>;
-  }[] = [];
-  const logger: WorkerLogger = {
-    info: (event: string, fields?: Record<string, string | number | boolean>) =>
-      events.push({ level: "info", event, ...(fields !== undefined ? { fields } : {}) }),
-    error: (event: string, fields?: Record<string, string | number | boolean>) =>
-      events.push({ level: "error", event, ...(fields !== undefined ? { fields } : {}) }),
-  };
+  const events: ObservabilityEntry[] = [];
+  // The real closed-schema logger: unknown events or fields would throw in the test.
+  const logger: WorkerLogger = createStructuredLogger((entry) => {
+    // The schema parse happens before the sink, so this cast is safe by construction.
+    events.push(entry as ObservabilityEntry);
+  });
   return { logger, events };
 }
 
@@ -164,8 +159,10 @@ describe("runWorkerLoop", () => {
     expect(job?.report).toBeTruthy();
     expect(phases).toEqual(["collecting_evidence", "evaluating", "finalizing"]);
     await stop(harness);
-    expect(harness.events.some((item) => item.event === "scan_completed")).toBe(true);
-    expect(JSON.stringify(harness.events)).not.toMatch(/https?:\/\/|claim-token|token/i);
+    expect(
+      harness.events.some((item) => item.event === "job_terminal" && item.status === "partial"),
+    ).toBe(true);
+    expect(JSON.stringify(harness.events)).not.toMatch(/https?:\/\/|claim-token|token|job-a/i);
   });
 
   it("fails a job with a sanitized public error and no report", async () => {
@@ -183,7 +180,9 @@ describe("runWorkerLoop", () => {
     expect(job?.error?.code).toBe("timeout");
     expect(job?.report).toBeUndefined();
     await stop(harness);
-    expect(harness.events.some((item) => item.event === "scan_failed")).toBe(true);
+    expect(
+      harness.events.some((item) => item.event === "job_terminal" && item.status === "failed"),
+    ).toBe(true);
     expect(JSON.stringify(harness.events)).not.toContain("https://");
   });
 
@@ -252,7 +251,7 @@ describe("runWorkerLoop", () => {
     expect(aborted).toBe(true);
     expect(completeSpy).not.toHaveBeenCalled();
     expect((await harness.repository.findJob("job-a"))?.status).toBe("running");
-    expect(harness.events.some((item) => item.event === "scan_interrupted")).toBe(true);
+    expect(harness.events.some((item) => item.event === "job_interrupted")).toBe(true);
     await stop(harness);
   });
 
@@ -304,7 +303,8 @@ describe("runWorkerLoop", () => {
     expect(harness.sleep.delays[4]).toBe(10000);
     expect(harness.sleep.pending()).toBe(1);
     await stop(harness);
-    expect(harness.events.filter((item) => item.event === "queue_empty")).toHaveLength(5);
+    // Successful empty polling is never logged at all.
+    expect(harness.events).toHaveLength(0);
   });
 
   it("retries after transient claim failures with a bounded delay", async () => {
@@ -333,6 +333,9 @@ describe("runWorkerLoop", () => {
     expect(attempts).toBeGreaterThanOrEqual(3);
     expect(harness.sleep.delays.slice(0, 2)).toEqual([2000, 2000]);
     expect((await harness.repository.findJob("job-a"))?.status).toBe("partial");
+    expect(
+      harness.events.some((item) => item.event === "error" && item.code === "claim_failed"),
+    ).toBe(true);
     await stop(harness);
   });
 });

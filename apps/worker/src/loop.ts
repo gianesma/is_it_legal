@@ -3,15 +3,13 @@ import {
   runningScanPhaseSchema,
   scanReportSchema,
 } from "@site-compliance/shared";
-import type { RunningScanPhase } from "@site-compliance/shared";
+import type { RunningScanPhase, StructuredLogger } from "@site-compliance/shared";
 import type { ScanClaim, ScanRepository } from "@site-compliance/database";
 import type { ScanExecutor } from "@site-compliance/scanner-core/application";
 import { sanitizeScanFailure, ScanExecutionError } from "@site-compliance/scanner-core/application";
 
-export interface WorkerLogger {
-  info(event: string, fields?: Record<string, string | number | boolean>): void;
-  error(event: string, fields?: Record<string, string | number | boolean>): void;
-}
+/** Closed-schema structured logger; see shared/observability.ts. */
+export type WorkerLogger = StructuredLogger;
 
 export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
@@ -71,19 +69,20 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<void>
       claim = await deps.repository.claimNext(deps.clock(), deps.claimToken());
     } catch {
       if (deps.signal.aborted) return;
-      deps.logger.error("claim_failed");
+      deps.logger.info("error", { code: "claim_failed" });
       await backoff(deps.sleep, repositoryErrorDelayMs, deps.signal);
       continue;
     }
     if (deps.signal.aborted) return;
     if (!claim) {
+      // Successful empty polling is never logged; only the bounded delay is applied.
       emptyStreak++;
       const delay = Math.min(emptyQueueDelayMs * 2 ** (emptyStreak - 1), maxBackoffMs);
-      deps.logger.info("queue_empty", { backoffMs: delay, streak: emptyStreak });
       await backoff(deps.sleep, delay, deps.signal);
       continue;
     }
     emptyStreak = 0;
+    deps.logger.info("job_claimed", { attempt: claim.job.attempt });
     await processClaim(deps, claim, heartbeatMs);
   }
 }
@@ -164,6 +163,7 @@ async function processClaim(
     deps.signal.removeEventListener("abort", onShutdown);
     await heartbeat;
   };
+  const startedMs = Date.now();
   try {
     const report = await deps.executor.execute(structuredClone(job.request), {
       jobId: job.id,
@@ -179,20 +179,26 @@ async function processClaim(
     const finalized = scanReportSchema.parse({ ...report, job: { ...report.job, status } });
     const result = await deps.repository.completeJob(job.id, claim.token, finalized, deps.clock());
     if (result.status !== "updated") return;
-    deps.logger.info("scan_completed", { jobId: job.id, status, attempt: job.attempt });
+    deps.logger.info("job_terminal", {
+      status: status === "failed" ? "failed" : status,
+      attempt: job.attempt,
+      durationMs: Date.now() - startedMs,
+    });
   } catch (error) {
     if (controller.signal.aborted || error instanceof OwnershipLostError) {
-      deps.logger.info("scan_interrupted", { jobId: job.id, attempt: job.attempt });
+      deps.logger.info("job_interrupted", { attempt: job.attempt });
       return;
     }
-    const result = await deps.repository.failJob(
-      job.id,
-      claim.token,
-      sanitizeScanFailure(error, phase),
-      deps.clock(),
-    );
+    const publicError = sanitizeScanFailure(error, phase);
+    const result = await deps.repository.failJob(job.id, claim.token, publicError, deps.clock());
     if (result.status !== "updated") return;
-    deps.logger.info("scan_failed", { jobId: job.id, phase, attempt: job.attempt });
+    deps.logger.info("job_terminal", {
+      status: "failed",
+      attempt: job.attempt,
+      phase,
+      code: publicError.code,
+      durationMs: Date.now() - startedMs,
+    });
   } finally {
     await stopHeartbeat();
   }

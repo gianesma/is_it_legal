@@ -144,6 +144,26 @@ Nessuna opzione pubblica allowPrivateNetwork, skipSsrfChecks o modalità di test
 Prima dell'uso in produzione serviranno verifiche in un ambiente isolato della
 configurazione effettiva di rete e TLS: i test simulati non provano il firewall.
 
+## Health check, readiness e osservabilità
+
+`GET /api/health/live` (web) risponde senza toccare database o configurazione;
+`GET /api/health/ready` è pronto senza pool quando la scan API è disabilitata,
+altrimenti verifica in sola lettura configurazione, pool condiviso e
+`schema_migrations` (nomi e checksum attesi, mai applicati) con timeout breve.
+Le risposte sono soltanto `{"status":"ok"}` (200) o `{"status":"unavailable"}`
+(503) con `Cache-Control: no-store`, senza cookie e senza dettagli su versioni,
+dipendenze, host, porte, errori o stato delle componenti. Il worker espone uno
+stato `starting|ready|stopping|unavailable` con liveness distinta da readiness e
+un health server opzionale (`WORKER_HEALTH_ENABLED`, default off) in sola
+loopback con host/porta validati: durante lo shutdown la readiness cala subito e
+server e pool vengono chiusi; nessuna porta è aperta in fixture, import, build o
+`worker:check`. Il logger strutturato ha schema chiuso e dipendenza iniettata
+(`shared/observability.ts`): soli eventi minimi e valori enum/conteggi, mai URL,
+hostname target, IP, cookie, hash di scope, credenziali, HTML, evidenze o cause
+interne; nessun log per il polling riuscito ripetitivo. Il correlation ID delle
+risposte API è generato internamente o accettato dall'header solo nel formato
+stretto ed è un'eco, mai un'autorizzazione.
+
 ## Rate limiting della creazione scansioni
 
 Con `SCAN_API_ENABLED=true` in produzione il rate limiting deve essere attivo

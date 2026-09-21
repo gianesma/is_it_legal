@@ -7,6 +7,8 @@ import type { ScanApiApplication, ScanApiGate } from "./scan-api";
 /** A fully initialized shared entry: one pool and one repository per web process. */
 export interface ScanApiPoolEntry {
   application: ScanApiApplication;
+  /** Read-only readiness probe on the shared pool; never creates or applies anything. */
+  checkReadiness(): Promise<boolean>;
   dispose(): Promise<void>;
 }
 
@@ -35,30 +37,41 @@ function globalState(): { entry: Promise<ScanApiPoolEntry> | undefined } {
  */
 export function createSharedScanApiComposition(deps: SharedScanApiDependencies) {
   const state = globalState();
+  /** Lazily creates the single entry exactly once; failures clear the state for a retry. */
+  const loadEntry = (): Promise<ScanApiPoolEntry> => {
+    let entry = state.entry;
+    if (!entry) {
+      entry = deps.createEntry().then(
+        (built) => {
+          // Stabilize: later consumers await the resolved entry, never the failed attempt.
+          // Never overwrite a newer entry created after an explicit dispose.
+          if (state.entry === entry) state.entry = Promise.resolve(built);
+          return built;
+        },
+        (error) => {
+          if (state.entry === entry) state.entry = undefined;
+          throw error;
+        },
+      );
+      state.entry = entry;
+    }
+    return entry;
+  };
   return {
     async loadApplication(): Promise<ScanApiApplication | null> {
-      let entry = state.entry;
-      if (!entry) {
-        entry = deps.createEntry().then(
-          (built) => {
-            // Stabilize: later consumers await the resolved entry, never the failed attempt.
-            // Never overwrite a newer entry created after an explicit dispose.
-            if (state.entry === entry) state.entry = Promise.resolve(built);
-            return built;
-          },
-          (error) => {
-            if (state.entry === entry) state.entry = undefined;
-            throw error;
-          },
-        );
-        state.entry = entry;
-      }
       try {
-        const built = await entry;
-        return built.application;
+        return (await loadEntry()).application;
       } catch {
         // Failure is reported as 503 by the handlers, never as an exception or a cause.
         return null;
+      }
+    },
+    /** Readiness reuses the same shared pool and retries after a failed initialization. */
+    async checkReadiness(): Promise<boolean> {
+      try {
+        return await (await loadEntry()).checkReadiness();
+      } catch {
+        return false;
       }
     },
     /** Idempotent, test/shutdown only. Never invoked per request. */
@@ -123,6 +136,11 @@ export function createRealScanApiEntry(env: () => unknown): () => Promise<ScanAp
         application: {
           submit: (input) => application.submit(input),
           read: (id, clientScopeHash) => application.read(id, clientScopeHash),
+        },
+        checkReadiness: async () => {
+          // Read-only: SELECT 1 and the schema_migrations comparison, nothing applied.
+          const { checkScanDatabaseReadiness } = await import("@site-compliance/database/postgres");
+          return checkScanDatabaseReadiness(pool);
         },
         dispose: async () => {
           await pool.end();

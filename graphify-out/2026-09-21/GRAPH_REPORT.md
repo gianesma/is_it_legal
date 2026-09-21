@@ -2,26 +2,26 @@
 
 ## Corpus Check
 
-- 213 files · ~138,072 words
+- 228 files · ~143,821 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 8 file(s) not represented in the graph (top: (none) 4, .example 2, .css 1)
+- Unclassified: 9 file(s) not represented in the graph (top: (none) 4, .example 3, .css 1)
 
 ## Summary
 
-- 1942 nodes · 4053 edges · 113 communities (101 shown, 12 thin omitted)
-- Extraction: 97% EXTRACTED · 3% INFERRED · 0% AMBIGUOUS · INFERRED: 125 edges (avg confidence: 0.89)
+- 2018 nodes · 4221 edges · 117 communities (104 shown, 13 thin omitted)
+- Extraction: 97% EXTRACTED · 3% INFERRED · 0% AMBIGUOUS · INFERRED: 127 edges (avg confidence: 0.89)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
 
-- Built from commit: `752d9086`
+- Built from commit: `37ea1bb9`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 
-- native.ts
-- integration/postgres.test.ts
+- worker/src/index.ts
+- ref_vitest
 - parseHtmlDocument
 - run-once.ts
 - web/package.json
@@ -33,11 +33,11 @@
 - What You Must Do When Invoked
 - contact-form-evidence.ts
 - worker/package.json
-- business/index.ts
+- packages_shared_dist_index
 - document-corpus.test.ts
 - compilerOptions
 - tasks
-- packages_shared_dist_index
+- packages_shared_dist_index_observedevidence
 - contact-form/contact-form.test.ts
 - ui/package.json
 - rules/package.json
@@ -82,40 +82,40 @@
 - extraction-spec.md
 - one-shot.ts
 - html/business.ts
-- consent-evaluation.ts
-- layout.tsx
 - src/business.ts
+- layout.tsx
+- documents.ts
 - application/index.ts
 - Sicurezza dello scanner HTTP
 - Contratto HTTP scansioni v1
-- page.tsx
-- transport/engine.ts
+- summary.test.ts
+- native.ts
 - Modello di conformità
 - evidence-index.test.ts
 - business/business.test.ts
 - html/index.ts
 - Persistenza PostgreSQL dei job
 - scan-api.ts
-- loop.ts
-- html/consent.ts
 - daemon.ts
+- html/consent.ts
+- html/collector.ts
 - consent-evidence.ts
 - e2e-smoke.test.ts
 - business-evaluation.ts
 - compose.ts
-- application.test.ts
-- postgres-transaction.test.ts
-- ref_vitest
-- scan-api.test.ts
+- evidence-index.ts
+- integration/retention.test.ts
+- consent/consent.test.ts
+- contact-form-evaluation.ts
 - client.ts
 - security.ts
 - contracts.ts
 - policy.ts
-- evidence-index.ts
+- evaluateScanEvidence
 - src/contact-form.ts
 - polling.ts
 - quota-contract.ts
-- html/collector.ts
+- transport/collector.ts
 - dependencies
 - html/collector.test.ts
 - devDependencies
@@ -123,12 +123,16 @@
 - CLAUDE.md
 - apps_web_next_dev_types_routes_d
 - Confini e dipendenze
-- loop.test.ts
+- scan-api.test.ts
 - ScanRepository
-- createScanApiGate
-- createPostgresScanRepository
-- HomePage
-- one-shot-entry.ts
+- business/index.ts
+- postgres-pool.ts
+- page.tsx
+- observability.ts
+- ready/route.ts
+- loop.test.ts
+- ScanApiApplication
+- [scanId]/route.ts
 
 ## God Nodes (most connected - your core abstractions)
 
@@ -141,12 +145,12 @@
 7. `SecureTransportError` - 21 edges
 8. `collectConsent()` - 20 edges
 9. `evaluateScanEvidence()` - 19 edges
-10. `compilerOptions` - 18 edges
+10. `createPostgresScanRepository()` - 18 edges
 
 ## Surprising Connections (you probably didn't know these)
 
-- `Flusso additivo dei moduli di contatto` --references--> `buildContactFormEvidenceIndex()` [INFERRED]
-  docs/architecture.md → packages/scanner-core/src/contact-form/index.ts
+- `Catalogo 1.3.0 e baseline aziendale statica` --references--> `buildBusinessEvidenceIndex()` [INFERRED]
+  docs/architecture.md → packages/scanner-core/src/business/index.ts
 - `Selezione documentale multipagina` --references--> `observed()` [INFERRED]
   docs/compliance-model.md → packages/scanner-core/src/html/contact-form-corpus.test.ts
 - `Valutazione offline, senza AI` --references--> `evaluateScanEvidence()` [INFERRED]
@@ -160,27 +164,27 @@
 
 - None detected.
 
-## Communities (113 total, 12 thin omitted)
+## Communities (117 total, 13 thin omitted)
 
-### Community 0 - "native.ts"
+### Community 0 - "worker/src/index.ts"
 
-Cohesion: 0.25
-Nodes (9): connect(), noDataAsEmpty(), resolve(), tlsMetadata(), waitConnected(), packages_shared_dist_index_ispublicip, ref_node_dns, ref_node_https (+1 more)
+Cohesion: 0.13
+Nodes (16): evaluateLocalFixture(), createWorkerHealthController(), LOOPBACK_HOSTS, respond(), startWorkerHealthServer(), makeController(), WorkerHealthController, WorkerHealthServerOptions (+8 more)
 
-### Community 1 - "integration/postgres.test.ts"
+### Community 1 - "ref_vitest"
 
-Cohesion: 0.12
-Nodes (19): databaseEnv, sandbox, RepositoryUnavailableError, loadMigrations(), migrate(), Migration, prepareMigrations(), mapPostgresRepositoryError() (+11 more)
+Cohesion: 0.16
+Nodes (12): databaseEnv, env, parseScanRetentionConfig(), runScanRetention(), ScanRetentionConfig, ScanRetentionOutcome, base, value() (+4 more)
 
 ### Community 2 - "parseHtmlDocument"
 
-Cohesion: 0.13
-Nodes (23): parseEvidence(), parseEvidence(), parse(), parse(), page(), adjacent(), consentHintElement(), emptyPageData() (+15 more)
+Cohesion: 0.29
+Nodes (13): parseEvidence(), parseEvidence(), parse(), parse(), page(), adjacent(), ancestor(), consentHintElement() (+5 more)
 
 ### Community 3 - "run-once.ts"
 
-Cohesion: 0.36
-Nodes (8): runPostgresOnce(), mocks, createOfflineFixtureExecutor(), runLocalQueueFixture(), packages_database_dist_index, packages_database_dist_index_creatememoryscanrepository, packages_scanner_core_dist_application_index_d, packages_scanner_core_dist_application_index_d_createscanapplication
+Cohesion: 0.33
+Nodes (9): evaluateCollectedEvidence(), runPostgresOnce(), mocks, createOfflineFixtureExecutor(), runLocalQueueFixture(), packages_database_dist_index, packages_database_dist_index_creatememoryscanrepository, packages_scanner_core_dist_application_index_d (+1 more)
 
 ### Community 4 - "web/package.json"
 
@@ -189,8 +193,8 @@ Nodes (16): react, @site-compliance/database, @site-compliance/scanner-core, @si
 
 ### Community 5 - "site-compliance-scanner"
 
-Cohesion: 0.17
-Nodes (12): Application layer e job, Collector HTML statico, Comandi dalla root, Convenzioni, graphify, Istruzioni locali dell'ambiente corrente, MVP deterministico senza AI, Obiettivo e limiti (+4 more)
+Cohesion: 0.15
+Nodes (13): Application layer e job, Collector HTML statico, Comandi dalla root, Convenzioni, graphify, Health, readiness e osservabilità, Istruzioni locali dell'ambiente corrente, Obiettivo e limiti (+5 more)
 
 ### Community 6 - "package.json"
 
@@ -200,7 +204,7 @@ Nodes (43): devDependencies, eslint, eslint-config-next, prettier, turbo, @types
 ### Community 7 - "domain.ts"
 
 Cohesion: 0.05
-Nodes (46): Fatti, valutazioni e correzioni, outcome(), ApplicabilityDecision, applicabilityDecisionSchema, catalogMetadata, CatalogRule, catalogRuleSchema, complianceRuleSchema (+38 more)
+Nodes (45): Fatti, valutazioni e correzioni, ApplicabilityDecision, applicabilityDecisionSchema, catalogMetadata, CatalogRule, catalogRuleSchema, complianceRuleSchema, ConfidenceLevel (+37 more)
 
 ### Community 8 - "scanner-core/package.json"
 
@@ -210,7 +214,7 @@ Nodes (48): browser, browser, node, types, node, types, browser, node (+40 more)
 ### Community 9 - "database/package.json"
 
 Cohesion: 0.07
-Nodes (28): dependencies, pg, @site-compliance/shared, devDependencies, @types/pg, exports, ./migrations, ./postgres (+20 more)
+Nodes (29): dependencies, pg, @site-compliance/shared, devDependencies, @types/pg, exports, ./migrations, ./postgres (+21 more)
 
 ### Community 10 - "What You Must Do When Invoked"
 
@@ -227,15 +231,15 @@ Nodes (47): CONTACT_FORM_COLLECTION_LIMITS, CONTACT_FORM_INDEX_PRIORITY, Contact
 Cohesion: 0.09
 Nodes (21): dependencies, @site-compliance/database, @site-compliance/scanner-core, @site-compliance/shared, devDependencies, tsx, @site-compliance/database, @site-compliance/scanner-core (+13 more)
 
-### Community 13 - "business/index.ts"
+### Community 13 - "packages_shared_dist_index"
 
-Cohesion: 0.12
-Nodes (19): Catalogo 1.3.0 e baseline aziendale statica, packages_rules_dist_business, packages_rules_dist_business_evaluatebusinesscatalog, evaluateBusinessScanEvidence(), buildBusinessEvidenceIndex(), categoryOf(), collectedPages(), Draft (+11 more)
+Cohesion: 0.20
+Nodes (16): createPostgresScanRepository(), mutate(), owned(), read(), decodeJobRow(), isRow(), submissionFingerprint(), timestamp() (+8 more)
 
 ### Community 14 - "document-corpus.test.ts"
 
-Cohesion: 0.15
-Nodes (13): Catalogo 1.1.0: reperibilità privacy, non adeguatezza giuridica, Corpus offline documentale, Pubblicazioni e replay, applicableEu, collectedPrivacy, CORPUS_ORIGIN, CORPUS_TIME, DocumentaryScenario (+5 more)
+Cohesion: 0.14
+Nodes (14): Catalogo 1.1.0: reperibilità privacy, non adeguatezza giuridica, Corpus offline documentale, Pubblicazioni e replay, category(), applicableEu, collectedPrivacy, CORPUS_ORIGIN, CORPUS_TIME (+6 more)
 
 ### Community 15 - "compilerOptions"
 
@@ -247,15 +251,15 @@ Nodes (18): compilerOptions, esModuleInterop, exactOptionalPropertyTypes, forceC
 Cohesion: 0.11
 Nodes (18): dependsOn, env, outputs, passThroughEnv, cache, dependsOn, persistent, globalDependencies (+10 more)
 
-### Community 17 - "packages_shared_dist_index"
+### Community 17 - "packages_shared_dist_index_observedevidence"
 
-Cohesion: 0.10
-Nodes (35): Applicabilità, tempo e verifiche manuali, groupCountries(), JURISDICTION_GROUPS, JURISDICTION_REGISTRY_VERSION, jurisdictionWarnings(), resolveApplicability(), SUPPORTED_COUNTRIES, ruleCatalog (+27 more)
+Cohesion: 0.08
+Nodes (35): Flusso futuro e stato attuale, Smoke test end-to-end locale, Applicabilità, tempo e verifiche manuali, groupCountries(), JURISDICTION_GROUPS, jurisdictionWarnings(), resolveApplicability(), SUPPORTED_COUNTRIES (+27 more)
 
 ### Community 18 - "contact-form/contact-form.test.ts"
 
 Cohesion: 0.06
-Nodes (47): packages_rules_dist_contact_form, packages_rules_dist_contact_form_evaluatecontactformcatalog, accesso(), ambiguousComplete(), combined(), contatti(), evaluate(), evaluatedJob() (+39 more)
+Nodes (45): Flusso additivo dei moduli di contatto, accesso(), ambiguousComplete(), combined(), contatti(), evaluate(), evaluatedJob(), getForm() (+37 more)
 
 ### Community 19 - "ui/package.json"
 
@@ -269,8 +273,8 @@ Nodes (25): import, types, import, types, import, types, dependencies, @site-com
 
 ### Community 21 - "catalog.ts"
 
-Cohesion: 0.22
-Nodes (15): RuleDefinition, RuleEvaluator, decision(), evaluateDowngrade(), evaluateFinalHttps, evaluateHsts, evaluateTls, Facts (+7 more)
+Cohesion: 0.24
+Nodes (14): RuleDefinition, RuleEvaluator, decision(), evaluateDowngrade(), evaluateFinalHttps, evaluateHsts, evaluateTls, Facts (+6 more)
 
 ### Community 22 - "shared/package.json"
 
@@ -279,8 +283,8 @@ Nodes (18): dependencies, ipaddr.js, zod, exports, ./scan-api-v1, files, name, p
 
 ### Community 23 - "document-evaluation.ts"
 
-Cohesion: 0.35
-Nodes (11): documentaryDefinition(), completePage(), coverage(), decision(), evaluateFormPrivacy(), evaluatePrivacyDiscovery(), isPage(), limits (+3 more)
+Cohesion: 0.33
+Nodes (12): documentaryDefinition(), documentaryDefinition(), documentaryDefinition(), completePage(), coverage(), decision(), evaluateFormPrivacy(), evaluatePrivacyDiscovery() (+4 more)
 
 ### Community 24 - "compilerOptions"
 
@@ -290,12 +294,12 @@ Nodes (13): compilerOptions, incremental, isolatedModules, jsx, lib, module, mod
 ### Community 25 - "scanner-core/src/index.ts"
 
 Cohesion: 0.14
-Nodes (14): Flusso futuro e stato attuale, Pool PostgreSQL condiviso del web, Smoke test end-to-end locale, packages_rules_dist_documents, packages_rules_dist_documents_evaluatedocumentcatalog, packages_rules_dist_index, packages_rules_dist_index_evaluatecatalog, packages_rules_dist_index_evaluaterule (+6 more)
+Nodes (12): packages_rules_dist_documents, packages_rules_dist_documents_evaluatedocumentcatalog, packages_rules_dist_index, packages_rules_dist_index_evaluatecatalog, packages_rules_dist_index_evaluaterule, assembleScanReport(), createScanJob(), EvidenceCollector (+4 more)
 
 ### Community 26 - "shared/src/env.ts"
 
-Cohesion: 0.15
-Nodes (17): countryCodeSchema, base, database, databaseSsl, databaseUrl, oneShot, parseDatabaseEnv(), parseEnv() (+9 more)
+Cohesion: 0.14
+Nodes (19): countryCodeSchema, base, database, databaseSsl, databaseUrl, oneShot, parseDatabaseEnv(), parseEnv() (+11 more)
 
 ### Community 27 - "html.ts"
 
@@ -309,23 +313,23 @@ Nodes (11): signal(), Ciclo di vita asincrono offline, Collector HTML statico, C
 
 ### Community 29 - "http-v1.ts"
 
-Cohesion: 0.11
-Nodes (26): mapCreateScanRequestV1(), mapScanApplicationErrorV1(), mapScanDependencyUnavailableV1(), mapScanPayloadTooLargeV1(), Operation, presentCreateScanResultV1(), presentReadScanResultV1(), presentScanV1() (+18 more)
+Cohesion: 0.12
+Nodes (25): mapCreateScanRequestV1(), mapScanApplicationErrorV1(), mapScanDependencyUnavailableV1(), mapScanPayloadTooLargeV1(), Operation, presentCreateScanResultV1(), presentReadScanResultV1(), presentScanV1() (+17 more)
 
 ### Community 30 - "src/evaluate.ts"
 
-Cohesion: 0.11
-Nodes (21): historicalCatalog, evaluatedJob, evaluateLocalFixture(), collectLocalHtmlFixture(), evaluateLocalHtmlFixture(), packages_scanner_core_dist_application_index_d_scanexecutionerror, packages_scanner_core_dist_application_index_d_scanexecutor, packages_scanner_core_dist_business_index_d (+13 more)
+Cohesion: 0.12
+Nodes (20): historicalCatalog, evaluatedJob, collectLocalHtmlFixture(), evaluateLocalHtmlFixture(), packages_scanner_core_dist_application_index_d_scanexecutionerror, packages_scanner_core_dist_application_index_d_scanexecutor, packages_scanner_core_dist_business_index_d, packages_scanner_core_dist_business_index_d_evaluatebusinessscanevidence (+12 more)
 
 ### Community 31 - "parser.ts"
 
-Cohesion: 0.11
-Nodes (32): ancestorIn(), attr(), BusinessCategory, BusinessCounter, CHECKBOX_ROLES, collectConsent(), ConsentActionElement, ConsentCollection (+24 more)
+Cohesion: 0.08
+Nodes (39): ancestorIn(), attr(), BusinessCategory, BusinessCounter, CHECKBOX_ROLES, collectConsent(), ConsentActionElement, ConsentCollection (+31 more)
 
 ### Community 32 - "scan-api-v1.ts"
 
 Cohesion: 0.06
-Nodes (43): common, CreateScanBodyV1, createScanBodyV1Schema, CreateScanHeadersV1, createScanHeadersV1Schema, CreateScanResponseV1, createScanResponseV1Schema, problemResponse (+35 more)
+Nodes (42): common, CreateScanBodyV1, createScanBodyV1Schema, CreateScanHeadersV1, createScanHeadersV1Schema, CreateScanResponseV1, createScanResponseV1Schema, problemResponse (+34 more)
 
 ### Community 33 - "compilerOptions"
 
@@ -369,8 +373,8 @@ Nodes (39): BUSINESS_COLLECTION_LIMITS, BUSINESS_INDEX_PRIORITY, BusinessAddress
 
 ### Community 41 - "postgres.ts"
 
-Cohesion: 0.20
-Nodes (19): createMemoryScanRepository(), mutate(), owned(), CLAIM_NEXT_SQL, BOUNDS, DEFAULT_SCAN_QUOTA_LIMITS, originKeySha256(), parseScanQuotaConfig() (+11 more)
+Cohesion: 0.17
+Nodes (23): CreateJobResult, JobMutationResult, ScanClaim, createMemoryScanRepository(), mutate(), owned(), CLAIM_NEXT_SQL, BOUNDS (+15 more)
 
 ### Community 42 - "Ambito del prodotto"
 
@@ -434,58 +438,58 @@ Nodes (3): For --cluster-only, For --update (incremental re-extraction), graphif
 
 ### Community 56 - "Architettura"
 
-Cohesion: 0.17
-Nodes (12): Application layer asincrono, Architettura, Catalogo 1.2.0 e baseline di consenso statica, Configurazione e verifica, Confine Node di rete, Decisioni deliberate, Flusso additivo dei moduli di contatto, Integrazione documentale 1.1.0 (+4 more)
+Cohesion: 0.18
+Nodes (11): Application layer asincrono, Architettura, Catalogo 1.2.0 e baseline di consenso statica, Catalogo 1.3.0 e baseline aziendale statica, Configurazione e verifica, Confine Node di rete, Decisioni deliberate, Motore deterministico e decisione: nessuna AI a runtime (+3 more)
 
 ### Community 63 - "one-shot.ts"
 
-Cohesion: 0.09
-Nodes (36): assertOneShotGuards(), createAllowlistRestrictedTransport(), dryRunOneShot(), end(), loadOneShotAllowlist(), normalizeOneShotHostname(), ONE_SHOT_CATALOG_VERSION, ONE_SHOT_LIMITS (+28 more)
+Cohesion: 0.07
+Nodes (42): assertOneShotGuards(), createAllowlistRestrictedTransport(), createOneShotExecutor(), dryRunOneShot(), end(), env, logger, loadOneShotAllowlist() (+34 more)
 
 ### Community 64 - "html/business.ts"
 
-Cohesion: 0.08
-Nodes (39): sorted(), sorted(), BUSINESS_VOCABULARY, BusinessAddressObservation, businessAddressSignals(), BusinessContactObservation, businessContactSignals(), BusinessIdentifierObservation (+31 more)
+Cohesion: 0.09
+Nodes (37): sorted(), sorted(), BUSINESS_VOCABULARY, BusinessAddressObservation, businessAddressSignals(), BusinessContactObservation, businessContactSignals(), BusinessIdentifierObservation (+29 more)
 
-### Community 65 - "consent-evaluation.ts"
+### Community 65 - "src/business.ts"
 
-Cohesion: 0.19
-Nodes (16): consentDefinition(), completePage(), Consent, ConsentCoverage, containerActions(), coverage(), decision(), evaluateConsentInterfaceReview() (+8 more)
+Cohesion: 0.16
+Nodes (23): businessRuleMetadata, businessSources(), consentDefinition(), consentRuleMetadata, consentSources(), completePage(), Consent, ConsentCoverage (+15 more)
 
 ### Community 66 - "layout.tsx"
 
-Cohesion: 0.18
-Nodes (7): config, apps_web_src_app_globals, metadata, env, packages_shared_dist_index_parsewebenv, packages_shared_dist_index_product_name, next
+Cohesion: 0.25
+Nodes (5): config, apps_web_src_app_globals, metadata, packages_shared_dist_index_product_name, next
 
-### Community 67 - "src/business.ts"
+### Community 67 - "documents.ts"
 
 Cohesion: 0.11
-Nodes (35): BUSINESS_CATALOG_VERSION, BUSINESS_SOURCE_REVIEW_DATE, businessRuleMetadata, businessSources(), businessIndex, index, input(), job() (+27 more)
+Nodes (26): JURISDICTION_REGISTRY_VERSION, BUSINESS_CATALOG_VERSION, BUSINESS_SOURCE_REVIEW_DATE, businessIndex, index, input(), job(), technicalCatalog (+18 more)
 
 ### Community 68 - "application/index.ts"
 
-Cohesion: 0.15
-Nodes (18): CreateJobResult, JobMutationResult, ScanClaim, acquired(), job(), transportCodes, ValidationField, SecureTransportErrorCode (+10 more)
+Cohesion: 0.12
+Nodes (18): packages_database_dist_index_repositoryunavailableerror, packages_database_dist_index_scanclaim, packages_database_dist_index_scanrepository, executor, request, setup(), createScanApplication(), sanitizeScanFailure() (+10 more)
 
 ### Community 69 - "Sicurezza dello scanner HTTP"
 
-Cohesion: 0.20
-Nodes (10): Collector HTML: buffer, navigazione e minimizzazione, Confine implementato, Confine PostgreSQL, DNS, pinning e TLS, Job applicativi ed errori pubblici, Limiti effettivi, Minimizzazione, errori ed evidenze, Responsabilità infrastrutturali ancora necessarie (+2 more)
+Cohesion: 0.18
+Nodes (11): Collector HTML: buffer, navigazione e minimizzazione, Confine implementato, Confine PostgreSQL, DNS, pinning e TLS, Job applicativi ed errori pubblici, Limiti effettivi, Minimizzazione, errori ed evidenze, Responsabilità infrastrutturali ancora necessarie (+3 more)
 
 ### Community 70 - "Contratto HTTP scansioni v1"
 
 Cohesion: 0.25
 Nodes (7): Contratto HTTP scansioni v1, Creazione futura: POST /api/v1/scans, Errori pubblici, Identità anonima del client, Lettura futura: GET /api/v1/scans/{scanId}, Passo successivo, message()
 
-### Community 71 - "page.tsx"
+### Community 71 - "summary.test.ts"
 
-Cohesion: 0.11
-Nodes (23): Flow, CONFIDENCE_LABELS, FindingView, isTerminalScan(), OUTCOME_LABELS, RISK_LABELS, RuleRowView, SCAN_PHASE_LABELS (+15 more)
+Cohesion: 0.14
+Nodes (18): CONFIDENCE_LABELS, FindingView, isTerminalScan(), OUTCOME_LABELS, RISK_LABELS, RuleRowView, SCAN_PHASE_LABELS, SCAN_STATUS_LABELS (+10 more)
 
-### Community 72 - "transport/engine.ts"
+### Community 72 - "native.ts"
 
-Cohesion: 0.21
-Nodes (12): SecureTransportError, assertRemoteAddress(), checkAborted(), normalizedIp(), withDeadline(), documentType(), fixture(), request (+4 more)
+Cohesion: 0.20
+Nodes (15): execute(), SecureTransportError, assertRemoteAddress(), checkAborted(), normalizedIp(), singleHeader(), input(), connect() (+7 more)
 
 ### Community 73 - "Modello di conformità"
 
@@ -494,13 +498,13 @@ Nodes (7): Catalogo tecnico 1.0.0, Copertura e limiti, Evidenze HTML statiche 1.
 
 ### Community 74 - "evidence-index.test.ts"
 
-Cohesion: 0.47
-Nodes (8): category(), collected(), home(), link(), page(), record(), transport(), packages_shared_dist_index_htmlevidencedata
+Cohesion: 0.57
+Nodes (7): collected(), home(), link(), page(), record(), transport(), packages_shared_dist_index_htmlevidencedata
 
 ### Community 75 - "business/business.test.ts"
 
-Cohesion: 0.15
-Nodes (14): home(), notice(), parse(), scenario(), evaluatedJob(), matrix, queuedJob(), BUSINESS_CORPUS_ORIGIN (+6 more)
+Cohesion: 0.16
+Nodes (13): home(), notice(), parse(), scenario(), evaluatedJob(), matrix, queuedJob(), BUSINESS_CORPUS_ORIGIN (+5 more)
 
 ### Community 76 - "html/index.ts"
 
@@ -509,28 +513,28 @@ Nodes (31): ANTI_AUTOMATION_TOKENS, antiAutomationSignals(), ariaAssociationOf()
 
 ### Community 77 - "Persistenza PostgreSQL dei job"
 
-Cohesion: 0.18
-Nodes (11): Quote distribuite sulla creazione, clientScopeHash(), Driver e configurazione, Idempotenza e acquisizione, Persistenza PostgreSQL dei job, Produzione futura, Quote di creazione distribuite, Revisione statica del 20 settembre 2026 (+3 more)
+Cohesion: 0.17
+Nodes (12): Quote distribuite sulla creazione, clientScopeHash(), Driver e configurazione, Idempotenza e acquisizione, Persistenza PostgreSQL dei job, Produzione futura, Quote di creazione distribuite, Retention e cancellazione automatica (+4 more)
 
 ### Community 78 - "scan-api.ts"
 
-Cohesion: 0.10
-Nodes (10): HttpDescription, ScanApiGate, ScanApiHandlerOptions, packages_scanner_core_dist_application_http_v1_d, packages_scanner_core_dist_application_http_v1_d_mapcreatescanrequestv1, packages_scanner_core_dist_application_http_v1_d_mapscanapplicationerrorv1, packages_scanner_core_dist_application_http_v1_d_mapscandependencyunavailablev1, packages_scanner_core_dist_application_http_v1_d_mapscanpayloadtoolargev1 (+2 more)
+Cohesion: 0.08
+Nodes (11): handlers, HttpDescription, ScanApiGate, ScanApiHandlerOptions, packages_scanner_core_dist_application_http_v1_d, packages_scanner_core_dist_application_http_v1_d_mapcreatescanrequestv1, packages_scanner_core_dist_application_http_v1_d_mapscanapplicationerrorv1, packages_scanner_core_dist_application_http_v1_d_mapscandependencyunavailablev1 (+3 more)
 
-### Community 79 - "loop.ts"
+### Community 79 - "daemon.ts"
 
 Cohesion: 0.17
-Nodes (12): abortableSleep(), backoff(), OwnershipLostError, processClaim(), runWorkerLoop(), WORKER_LOOP_DEFAULTS, WorkerLogger, WorkerLoopDependencies (+4 more)
+Nodes (15): ParsedWorkerEnv, resolveWorkerExecutorMode(), runWorkerDaemon(), WorkerDaemonDependencies, createScanExecutor(), abortableSleep(), backoff(), OwnershipLostError (+7 more)
 
 ### Community 81 - "html/consent.ts"
 
 Cohesion: 0.17
 Nodes (19): compare(), compositeTokens(), CONSENT_ACTION_PRIORITY, CONSENT_ACTION_VOCABULARY, CONSENT_CONTAINER_STRUCTURE, CONSENT_HINT_ATTRIBUTE_SOURCES, CONSENT_HINT_ELEMENTS, CONSENT_TOKENS (+11 more)
 
-### Community 82 - "daemon.ts"
+### Community 82 - "html/collector.ts"
 
-Cohesion: 0.24
-Nodes (9): ParsedWorkerEnv, resolveWorkerExecutorMode(), runWorkerDaemon(), WorkerDaemonDependencies, createScanExecutor(), env, packages_scanner_core_dist_index, packages_scanner_core_dist_index_default_scan_limits (+1 more)
+Cohesion: 0.17
+Nodes (17): Evidenze statiche per Cookie Policy e consenso, createStaticHtmlCollector(), HtmlCollectorDependencies, limitations, emptyPageData(), makeBusinessEvidence(), makeContactFormEvidence(), makeHtmlEvidence() (+9 more)
 
 ### Community 83 - "consent-evidence.ts"
 
@@ -544,33 +548,33 @@ Nodes (16): SCAN_CLIENT_COOKIE_NAME, ScanApiRequest, cleanup(), hasTestDatabase,
 
 ### Community 85 - "business-evaluation.ts"
 
-Cohesion: 0.19
-Nodes (19): evaluateBusinessCatalog(), Business, BusinessCoverage, completePage(), coverage(), decision(), evaluateCorporateIndicatorsReview(), evaluateCorporateInfoFindability() (+11 more)
+Cohesion: 0.15
+Nodes (22): Business, BusinessCoverage, completePage(), coverage(), decision(), evaluateCorporateIndicatorsReview(), evaluateCorporateInfoFindability(), indexEvidenceIds() (+14 more)
 
 ### Community 86 - "compose.ts"
 
-Cohesion: 0.14
-Nodes (13): createRealScanApiEntry(), createSharedScanApiComposition(), globalState(), ScanApiGateDeps, ScanApiPoolEntry, scanQuotaConfigFromEnv(), SharedScanApiDependencies, postgresPoolMock (+5 more)
+Cohesion: 0.16
+Nodes (14): env, createScanReadinessCheck(), withTimeout(), createRealScanApiEntry(), createScanApiGate(), createSharedScanApiComposition(), globalState(), scanQuotaConfigFromEnv() (+6 more)
 
-### Community 87 - "application.test.ts"
+### Community 87 - "evidence-index.ts"
+
+Cohesion: 0.18
+Nodes (13): packages_rules_dist_consent, packages_rules_dist_consent_evaluateconsentcatalog, packages_rules_dist_contact_form, packages_rules_dist_contact_form_evaluatecontactformcatalog, evaluateConsentScanEvidence(), buildSiteEvidenceIndex(), isPage(), safeUrl() (+5 more)
+
+### Community 88 - "integration/retention.test.ts"
+
+Cohesion: 0.12
+Nodes (18): sandbox, base, completeOld(), failOld(), hoursAgo(), repository, sandbox, acquired() (+10 more)
+
+### Community 89 - "consent/consent.test.ts"
 
 Cohesion: 0.15
-Nodes (11): packages_database_dist_index_repositoryunavailableerror, packages_rules_dist_consent, packages_rules_dist_consent_evaluateconsentcatalog, executor, request, setup(), createScanApplication(), sanitizeScanFailure() (+3 more)
+Nodes (12): evaluatedJob(), markets, matrix, queuedJob(), context, CONSENT_CORPUS_ORIGIN, CONSENT_CORPUS_TIME, CONSENT_PRIVATE_MARKERS (+4 more)
 
-### Community 88 - "postgres-transaction.test.ts"
+### Community 90 - "contact-form-evaluation.ts"
 
-Cohesion: 0.23
-Nodes (8): submissionFingerprint(), row(), driver, job(), report(), time, Harness, repositoryContract()
-
-### Community 89 - "ref_vitest"
-
-Cohesion: 0.14
-Nodes (13): evaluatedJob(), markets, matrix, queuedJob(), context, CONSENT_CORPUS_ORIGIN, CONSENT_CORPUS_TIME, CONSENT_PRIVATE_MARKERS (+5 more)
-
-### Community 90 - "scan-api.test.ts"
-
-Cohesion: 0.14
-Nodes (13): createScanApiHandlers(), MAX_SCAN_API_BODY_BYTES, SCAN_CLIENT_COOKIE_MAX_AGE_SECONDS, differentBody, makeApplication(), makeHandlers(), postgresPoolMock, queuedJob (+5 more)
+Cohesion: 0.20
+Nodes (18): completePage(), Contact, ContactCoverage, coverage(), decision(), evaluateContactMarketingReview(), evaluateContactPrivacyFindability(), evaluateContactSendConfiguration() (+10 more)
 
 ### Community 91 - "client.ts"
 
@@ -579,28 +583,28 @@ Nodes (13): isAbortError(), SubmitScanInput, SubmitScanResult, input, jsonRespon
 
 ### Community 92 - "security.ts"
 
-Cohesion: 0.36
-Nodes (7): Scansione one-shot controllata, Scansione one-shot controllata, DEFAULT_SCAN_LIMITS, DnsResolver, narrowScanLimits(), validateDestination(), validateRedirect()
+Cohesion: 0.24
+Nodes (10): Scansione one-shot controllata, HTML statico: quarto incremento, Parser scelto e limiti, Scansione one-shot controllata, DEFAULT_SCAN_LIMITS, DnsResolver, narrowScanLimits(), validateDestination() (+2 more)
 
 ### Community 93 - "contracts.ts"
 
-Cohesion: 0.12
-Nodes (16): HTML statico: quarto incremento, Parser scelto e limiti, EvidenceCollector, collectorWithTransport(), createTransportEvidenceCollector(), limitations, ConnectionMetadata, FilteredResponseHeaders (+8 more)
+Cohesion: 0.10
+Nodes (24): harness(), DiscoveredPage, ParsedHtmlPage, ConnectionMetadata, FilteredResponseHeaders, messages, redactTransportUrl(), RETAINED_RESPONSE_HEADERS (+16 more)
 
 ### Community 94 - "policy.ts"
 
-Cohesion: 0.21
-Nodes (14): Evidenze statiche per Cookie Policy e consenso, candidateForLink(), CandidateLabel, DocumentCandidateMatch, link(), CANDIDATE_PRIORITY, candidateFor(), COMPANY_INDICATORS (+6 more)
+Cohesion: 0.24
+Nodes (12): candidateForLink(), CandidateLabel, DocumentCandidateMatch, link(), CANDIDATE_PRIORITY, candidateFor(), COMPANY_INDICATORS, DOCUMENT_INDICATORS (+4 more)
 
-### Community 95 - "evidence-index.ts"
+### Community 95 - "evaluateScanEvidence"
 
-Cohesion: 0.16
-Nodes (15): job(), failure(), run(), check(), collect(), report(), request, buildSiteEvidenceIndex() (+7 more)
+Cohesion: 0.19
+Nodes (12): MVP deterministico senza AI, Integrazione documentale 1.1.0, job(), failure(), outcome(), run(), check(), collect() (+4 more)
 
 ### Community 96 - "src/contact-form.ts"
 
-Cohesion: 0.11
-Nodes (34): consentDefinition(), CONTACT_FORM_CATALOG_VERSION, CONTACT_FORM_SOURCE_REVIEW_DATE, contactFormRuleMetadata, contactFormSendConfigurationRuleMetadata, contactFormSources(), documentaryDefinition(), evaluateContactFormCatalog() (+26 more)
+Cohesion: 0.21
+Nodes (19): evaluateBusinessCatalog(), defineCatalog(), evaluateConsentCatalog(), CONTACT_FORM_CATALOG_VERSION, CONTACT_FORM_SOURCE_REVIEW_DATE, contactFormRuleMetadata, contactFormSendConfigurationRuleMetadata, contactFormSources() (+11 more)
 
 ### Community 97 - "polling.ts"
 
@@ -609,13 +613,13 @@ Nodes (8): DEFAULT_POLL_BUDGET_MS, DEFAULT_POLL_SCHEDULE, nextPollDelayMs(), Pol
 
 ### Community 98 - "quota-contract.ts"
 
-Cohesion: 0.23
-Nodes (9): build(), sandbox, ScanQuotaLimits, originB(), QUOTA_BASE_LIMITS, quotaContract(), QuotaHarnessFactory, scopeA (+1 more)
+Cohesion: 0.21
+Nodes (10): build(), sandbox, ScanQuotaLimits, originB(), QUOTA_BASE_LIMITS, quotaContract(), QuotaHarnessFactory, scopeA (+2 more)
 
-### Community 99 - "html/collector.ts"
+### Community 99 - "transport/collector.ts"
 
-Cohesion: 0.12
-Nodes (21): createStaticHtmlCollector(), HtmlCollectorDependencies, limitations, collectOfflinePages(), DiscoveredPage, ParsedHtmlPage, ScanLimits, evidenceData() (+13 more)
+Cohesion: 0.20
+Nodes (11): collectorWithTransport(), createTransportEvidenceCollector(), limitations, createSecureHttpTransport(), packages_scanner_core_src_transport_index_securehttpurl, nativeIo, mocks, sockets (+3 more)
 
 ### Community 100 - "dependencies"
 
@@ -624,8 +628,8 @@ Nodes (8): dependencies, next, react, react-dom, @site-compliance/database, @sit
 
 ### Community 101 - "html/collector.test.ts"
 
-Cohesion: 0.12
-Nodes (12): execute(), harness(), job, SecureHttpRequest, TlsMetadata, harness(), input(), response() (+4 more)
+Cohesion: 0.16
+Nodes (6): job, TlsMetadata, NetworkIo, PinnedConnection, WireResponse, packages_shared_dist_index_contactformevidenceschema
 
 ### Community 102 - "devDependencies"
 
@@ -642,52 +646,67 @@ Nodes (7): scripts, build, dev, start, test, test:smoke, typecheck
 Cohesion: 0.50
 Nodes (4): Confini e dipendenze, Button(), Field(), ref_react
 
-### Community 107 - "loop.test.ts"
+### Community 107 - "scan-api.test.ts"
 
-Cohesion: 0.23
-Nodes (8): evaluateCollectedEvidence(), execute(), Harness, makeLogger(), makeSleep(), reportFor(), startLoop(), createOneShotExecutor()
+Cohesion: 0.13
+Nodes (14): correlationIdFor(), createScanApiHandlers(), MAX_SCAN_API_BODY_BYTES, SCAN_CLIENT_COOKIE_MAX_AGE_SECONDS, differentBody, makeApplication(), makeHandlers(), postgresPoolMock (+6 more)
 
-### Community 109 - "createScanApiGate"
+### Community 109 - "business/index.ts"
+
+Cohesion: 0.16
+Nodes (15): packages_rules_dist_business, packages_rules_dist_business_evaluatebusinesscatalog, evaluateBusinessScanEvidence(), buildBusinessEvidenceIndex(), categoryOf(), collectedPages(), Draft, draftOf() (+7 more)
+
+### Community 110 - "postgres-pool.ts"
+
+Cohesion: 0.21
+Nodes (12): RepositoryUnavailableError, loadMigrations(), migrate(), Migration, prepareMigrations(), mapPostgresRepositoryError(), transientCodes, DatabaseOperationError (+4 more)
+
+### Community 111 - "page.tsx"
+
+Cohesion: 0.24
+Nodes (11): Flow, HomePage(), onSubmit(), startWatching(), readScan(), submitScan(), ScanSummaryView, summarizeScanResource() (+3 more)
+
+### Community 112 - "observability.ts"
+
+Cohesion: 0.14
+Nodes (14): attemptSchema, createStructuredLogger(), internalCodeSchema, ObservabilityEntry, observabilityEntrySchema, ObservabilityEventName, ObservabilityFields, phaseSchema (+6 more)
+
+### Community 113 - "ready/route.ts"
 
 Cohesion: 0.29
-Nodes (3): handlers, handlers, createScanApiGate()
+Nodes (5): GET(), check, GET(), healthResponse(), ScanReadinessDependencies
 
-### Community 110 - "createPostgresScanRepository"
+### Community 114 - "loop.test.ts"
 
-Cohesion: 0.57
-Nodes (7): createPostgresScanRepository(), mutate(), owned(), read(), decodeJobRow(), isRow(), timestamp()
+Cohesion: 0.24
+Nodes (7): execute(), Harness, makeLogger(), makeSleep(), reportFor(), startLoop(), packages_shared_dist_index_observabilityentry
 
-### Community 111 - "HomePage"
+### Community 115 - "ScanApiApplication"
 
-Cohesion: 0.60
-Nodes (6): HomePage(), onSubmit(), startWatching(), readScan(), submitScan(), summarizeScanResource()
-
-### Community 112 - "one-shot-entry.ts"
-
-Cohesion: 0.33
-Nodes (5): env, logger, packages_database_dist_postgres_d_createpostgrespool, packages_database_dist_postgres_d_createpostgresscanrepository, packages_shared_dist_index_parseoneshotenv
+Cohesion: 0.20
+Nodes (5): ScanApiGateDeps, ScanApiPoolEntry, readBodyLimited(), ScanApiApplication, Pool PostgreSQL condiviso del web
 
 ## Knowledge Gaps
 
-- **743 isolated node(s):** `config`, `name`, `version`, `private`, `type` (+738 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 953 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **12 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **766 isolated node(s):** `config`, `name`, `version`, `private`, `type` (+761 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 985 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **13 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `parse5` connect `scanner-core/package.json` to `parser.ts`?**
-  _High betweenness centrality (0.060) - this node is a cross-community bridge._
-- **Why does `typescript` connect `package.json` to `src/business.ts`?**
-  _High betweenness centrality (0.042) - this node is a cross-community bridge._
+  _High betweenness centrality (0.036) - this node is a cross-community bridge._
+- **Why does `next` connect `layout.tsx` to `web/package.json`?**
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._
 - **Are the 12 inferred relationships involving `stableCompare()` (e.g. with `sorted()` and `sorted()`) actually correct?**
   _`stableCompare()` has 12 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `config`, `name`, `version` to the rest of the system?**
-  _743 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `integration/postgres.test.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.1226890756302521 - nodes in this community are weakly interconnected._
-- **Should `parseHtmlDocument` be split into smaller, more focused modules?**
-  _Cohesion score 0.12962962962962962 - nodes in this community are weakly interconnected._
+  _766 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Should `worker/src/index.ts` be split into smaller, more focused modules?**
+  _Cohesion score 0.12681159420289856 - nodes in this community are weakly interconnected._
 - **Should `web/package.json` be split into smaller, more focused modules?**
   _Cohesion score 0.11764705882352941 - nodes in this community are weakly interconnected._
+- **Should `package.json` be split into smaller, more focused modules?**
+  _Cohesion score 0.04541062801932367 - nodes in this community are weakly interconnected._

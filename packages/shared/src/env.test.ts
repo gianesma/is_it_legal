@@ -13,8 +13,22 @@ describe("environment boundaries", () => {
       WORKER_RUN_DAEMON: false,
       SCAN_NETWORK_ENABLED: false,
       WORKER_FIXTURE_EXECUTOR: false,
+      WORKER_HEALTH_ENABLED: false,
+      WORKER_HEALTH_HOST: "127.0.0.1",
+      WORKER_HEALTH_PORT: 0,
     });
     expect(parseDatabaseEnv({ DATABASE_URL: "" }).DATABASE_URL).toBeUndefined();
+  });
+  it("keeps the worker health server disabled by default and loopback-only", () => {
+    expect(parseWorkerEnv({}).WORKER_HEALTH_ENABLED).toBe(false);
+    expect(parseWorkerEnv({}).WORKER_HEALTH_HOST).toBe("127.0.0.1");
+    expect(
+      parseWorkerEnv({ WORKER_HEALTH_ENABLED: "true", WORKER_HEALTH_HOST: "::1" })
+        .WORKER_HEALTH_HOST,
+    ).toBe("::1");
+    expect(parseWorkerEnv({ WORKER_HEALTH_PORT: "43123" }).WORKER_HEALTH_PORT).toBe(43123);
+    expect(() => parseWorkerEnv({ WORKER_HEALTH_HOST: "0.0.0.0" })).toThrow("WORKER_HEALTH_HOST");
+    expect(() => parseWorkerEnv({ WORKER_HEALTH_PORT: "70000" })).toThrow("WORKER_HEALTH_PORT");
   });
   it("requires an explicit repository selection and a URL for PostgreSQL", () => {
     expect(parseWorkerEnv({ DATABASE_URL: "postgresql://localhost/dev" }).SCAN_REPOSITORY).toBe(

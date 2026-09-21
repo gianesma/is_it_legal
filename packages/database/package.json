@@ -26,7 +26,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --exclude integration/**",
+    "test": "vitest run",
     "test:database": "vitest run --config vitest.database.config.ts",
     "db:migrate": "node dist/migrate-cli.js",
     "db:migrate:test": "node dist/migrate-cli.js --test",

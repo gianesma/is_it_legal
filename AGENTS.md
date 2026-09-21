@@ -134,6 +134,25 @@ di invio, senza duplicazioni geografiche). I cataloghi 1.0.0–1.3.0 restano cie
 al flusso; dispatcher esplicito senza fallback per versioni sconosciute; migrazione
 006 forward-only; lo schema dei report storici resta invariato.
 
+## Health, readiness e osservabilità
+
+Web: `GET /api/health/live` risponde senza toccare DB o configurazione;
+`GET /api/health/ready` è pronto senza pool con la scan API disabilitata, altrimenti
+verifica in sola lettura configurazione, pool condiviso e `schema_migrations`
+(ordine e checksum attesi, mai applicati) con timeout breve. Risposte minimali
+solo `{"status":"ok"}` / `{"status":"unavailable"}` (200/503, `Cache-Control:
+no-store`, nessun cookie, nessun dettaglio). Worker: stato
+`starting|ready|stopping|unavailable`, liveness distinta da readiness, health
+server opzionale (`WORKER_HEALTH_ENABLED`, default off) solo loopback e mai
+attivo in fixture/import/build/`worker:check`; durante lo shutdown la readiness
+cala subito e server e pool vengono chiusi. Logger strutturato a schema chiuso
+in `shared/observability.ts` con dipendenza iniettata: soli eventi minimi
+(avvio/arresto, readiness, job claimed/terminal, codici sanitizzati, durata e
+conteggi), mai URL, hostname, IP, cookie, hash di scope, credenziali, HTML,
+evidenze o cause; nessun log per il polling riuscito ripetitivo. Il correlation
+ID delle risposte API è generato internamente o accettato dall'header in entrata
+solo nel formato stretto, ed è solo un'eco: mai usato come autorizzazione.
+
 ## Retention e cancellazione automatica
 
 La retention è un comando di manutenzione PostgreSQL separato

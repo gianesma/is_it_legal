@@ -48,7 +48,11 @@ type HttpDescription = {
   retryAfterSeconds?: number | undefined;
 };
 
-function jsonResponse(description: HttpDescription, setCookie?: string): Response {
+function jsonResponse(
+  description: HttpDescription,
+  setCookie?: string,
+  correlation?: string,
+): Response {
   const headers: Record<string, string> = {
     "Content-Type": description.contentType,
     "Cache-Control": "no-store",
@@ -57,12 +61,28 @@ function jsonResponse(description: HttpDescription, setCookie?: string): Respons
   // Integer seconds only, attached to the 429 rate-limit response and nothing else.
   if (description.retryAfterSeconds !== undefined)
     headers["Retry-After"] = String(description.retryAfterSeconds);
+  // Correlation only ever travels as a response header; it never authorizes anything.
+  if (correlation !== undefined) headers["X-Correlation-Id"] = correlation;
   return new Response(JSON.stringify(description.body), { status: description.status, headers });
 }
 
 /** Generic 404 with no contract details: disabled routes are indistinguishable from absent ones. */
-function disabledResponse(): Response {
-  return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
+function disabledResponse(correlation?: string): Response {
+  const headers: Record<string, string> = { "Cache-Control": "no-store" };
+  if (correlation !== undefined) headers["X-Correlation-Id"] = correlation;
+  return new Response(null, { status: 404, headers });
+}
+
+const CORRELATION_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
+
+/**
+ * Inbound correlation accepted only in the strict format; anything else is replaced by a
+ * freshly generated value. The identifier is echo-only: it is never read as authorization.
+ */
+export function correlationIdFor(headers: Headers): string {
+  const inbound = headers.get("x-correlation-id");
+  if (inbound !== null && CORRELATION_PATTERN.test(inbound)) return inbound;
+  return randomBytes(12).toString("base64url");
 }
 
 function isJsonContentType(value: string | null): boolean {
@@ -153,13 +173,15 @@ export function createScanApiHandlers(gate: ScanApiGate, options?: Partial<ScanA
   return {
     async create(request: ScanApiRequest): Promise<Response> {
       let issuedToken: string | undefined;
+      const correlation = correlationIdFor(request.headers);
       try {
-        if (!gate.isEnabled()) return disabledResponse();
+        if (!gate.isEnabled()) return disabledResponse(correlation);
         const token = parseCookieToken(request.headers);
         const effective = token ?? (issuedToken = newClientToken());
         const setCookie =
           issuedToken !== undefined ? cookieHeader(issuedToken, secureCookie()) : undefined;
-        const respond = (description: HttpDescription) => jsonResponse(description, setCookie);
+        const respond = (description: HttpDescription) =>
+          jsonResponse(description, setCookie, correlation);
         const application = await gate.loadApplication();
         if (!application) return respond(mapScanDependencyUnavailableV1());
         if (!isJsonContentType(request.headers.get("content-type")))
@@ -193,23 +215,27 @@ export function createScanApiHandlers(gate: ScanApiGate, options?: Partial<ScanA
       } catch (error) {
         const setCookie =
           issuedToken !== undefined ? cookieHeader(issuedToken, secureCookie()) : undefined;
-        return jsonResponse(mapScanApplicationErrorV1(error, "create"), setCookie);
+        return jsonResponse(mapScanApplicationErrorV1(error, "create"), setCookie, correlation);
       }
     },
     async read(request: ScanApiRequest, scanId: unknown): Promise<Response> {
+      const correlation = correlationIdFor(request.headers);
       try {
-        if (!gate.isEnabled()) return disabledResponse();
+        if (!gate.isEnabled()) return disabledResponse(correlation);
         const token = parseCookieToken(request.headers);
         if (token === undefined)
           return jsonResponse(
             mapScanApplicationErrorV1(publicScanError("not_found", "waiting"), "read"),
+            undefined,
+            correlation,
           );
         const application = await gate.loadApplication();
-        if (!application) return jsonResponse(mapScanDependencyUnavailableV1());
+        if (!application)
+          return jsonResponse(mapScanDependencyUnavailableV1(), undefined, correlation);
         const result = await application.read(scanId, clientScopeHash(token));
-        return jsonResponse(presentReadScanResultV1(result));
+        return jsonResponse(presentReadScanResultV1(result), undefined, correlation);
       } catch (error) {
-        return jsonResponse(mapScanApplicationErrorV1(error, "read"));
+        return jsonResponse(mapScanApplicationErrorV1(error, "read"), undefined, correlation);
       }
     },
   };
