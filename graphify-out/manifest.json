@@ -24,15 +24,15 @@
     "semantic_hash": ""
   },
   "apps/web/src/app/layout.tsx": {
-    "mtime": 1789684631.4095812,
-    "seen": 1789867494.8769407,
-    "ast_hash": "0911a5fa236009759d741838f1ef70a8",
+    "mtime": 1790026060.4573746,
+    "seen": 1790026444.377705,
+    "ast_hash": "36f001154bfe40dfefaf38d35fb276e1",
     "semantic_hash": ""
   },
   "apps/web/src/app/page.tsx": {
-    "mtime": 1790020897.2937224,
-    "seen": 1790020932.109339,
-    "ast_hash": "9959d3b565b570ddb3de657bbd9c309e",
+    "mtime": 1790025172.8449883,
+    "seen": 1790026444.377705,
+    "ast_hash": "a8e78b9112d925e772fa5d994da52435",
     "semantic_hash": ""
   },
   "apps/web/src/env.ts": {
@@ -660,9 +660,9 @@
     "semantic_hash": ""
   },
   "packages/ui/src/index.tsx": {
-    "mtime": 1790020792.7345645,
-    "seen": 1790020932.1525974,
-    "ast_hash": "8d9dba06bed7dc6b8a3bed84909dc661",
+    "mtime": 1790025184.8302143,
+    "seen": 1790026444.4281309,
+    "ast_hash": "bebd3f30666b8c755d4a323dc2625e2c",
     "semantic_hash": ""
   },
   "packages/ui/tsconfig.build.json": {
@@ -1401,6 +1401,120 @@
     "mtime": 1790020126.0797348,
     "seen": 1790020932.1185896,
     "ast_hash": "415f005cf0539d2f5418c211da8453f3",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/scan-ui/report-presenter.tsx": {
+    "mtime": 1790025173.3011322,
+    "seen": 1790026444.381773,
+    "ast_hash": "917186fa8019b51ea158c66f94580ecc",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/scan-ui/report-view.test.ts": {
+    "mtime": 1790024145.2637057,
+    "seen": 1790025170.7948742,
+    "ast_hash": "02f1313f9c7d49120b06a16c979fd048",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/scan-ui/report-view.ts": {
+    "mtime": 1790024145.314333,
+    "seen": 1790025170.7948742,
+    "ast_hash": "ba6007215e650916eef7bb64860a41a6",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/scan-ui/report-i18n.ts": {
+    "mtime": 1790024145.0978148,
+    "seen": 1790025170.7948742,
+    "ast_hash": "d33b71a442cac5501bd18bb426f9cc8e",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/preview/page.tsx": {
+    "mtime": 1790025172.8542979,
+    "seen": 1790026444.377705,
+    "ast_hash": "f1aaa4e01cb7ec1270cde627eab32967",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/preview/preview-report-client.tsx": {
+    "mtime": 1790025172.8614402,
+    "seen": 1790026444.377705,
+    "ast_hash": "37dbd4c9345fefe6c0f6e797f2be52eb",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/scan-ui/preview-fixture.test.ts": {
+    "mtime": 1790025055.5526857,
+    "seen": 1790025170.7948742,
+    "ast_hash": "a72c3f89e40be4c794d671fa2acd845d",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/scan-ui/preview-fixture.ts": {
+    "mtime": 1790025173.2289515,
+    "seen": 1790026444.381773,
+    "ast_hash": "3383d940730537bd209f3e66e1d7f8cc",
+    "semantic_hash": ""
+  },
+  "apps/web/AGENTS.md": {
+    "mtime": 1790025116.302315,
+    "seen": 1790025170.8382123,
+    "ast_hash": "01e8142356e15c3404e0d84c48187cd0",
+    "semantic_hash": ""
+  },
+  "apps/web/CLAUDE.md": {
+    "mtime": 1790025116.302315,
+    "seen": 1790025170.8382123,
+    "ast_hash": "5c27369b226fcf2be8a6cfe52224e767",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/design-lab/design-lab-client.tsx": {
+    "mtime": 1790026315.5654662,
+    "seen": 1790026444.377705,
+    "ast_hash": "0f3eccea8d6e1feb6257a8a5a8cbbb97",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/design-lab/design-lab.test.ts": {
+    "mtime": 1790026285.2128096,
+    "seen": 1790026444.377705,
+    "ast_hash": "7ce0a34afbec7cb2a592ce878a6d2aac",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/design-lab/directions.ts": {
+    "mtime": 1790026285.210752,
+    "seen": 1790026444.377705,
+    "ast_hash": "703a8aca821144fd357f30673fd535f5",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/design-lab/directions/editorial.tsx": {
+    "mtime": 1790026179.9203126,
+    "seen": 1790026444.377705,
+    "ast_hash": "43e279ecf408ccfba497abec53430f17",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/design-lab/directions/modern.tsx": {
+    "mtime": 1790026202.6306314,
+    "seen": 1790026444.377705,
+    "ast_hash": "ff21eb053e4322dc93045b4e63f60f65",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/design-lab/directions/trust.tsx": {
+    "mtime": 1790026156.2286067,
+    "seen": 1790026444.377705,
+    "ast_hash": "cd3eba988e1b5afb2a13d9e2e08af924",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/design-lab/lab-state.ts": {
+    "mtime": 1790026081.891872,
+    "seen": 1790026444.377705,
+    "ast_hash": "61b7fe501b67154c29e5c4359a489da5",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/design-lab/market-selector.tsx": {
+    "mtime": 1790026093.7183394,
+    "seen": 1790026444.377705,
+    "ast_hash": "1edc940d8cfb0805d8250e59293241bb",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/design-lab/page.tsx": {
+    "mtime": 1790026211.556682,
+    "seen": 1790026444.377705,
+    "ast_hash": "b22bd81a9281a04dd46abc28b3dcb61c",
     "semantic_hash": ""
   }
 }

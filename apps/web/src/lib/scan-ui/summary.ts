@@ -1,4 +1,5 @@
 import type { ScanResourceV1 } from "@site-compliance/shared/scan-api-v1";
+import { jurisdictionLabel } from "./report-i18n";
 
 export const SCAN_STATUS_LABELS: Record<string, string> = {
   queued: "In coda",
@@ -114,7 +115,9 @@ export function summarizeScanResource(resource: ScanResourceV1): ScanSummaryView
       );
     return {
       title: rule?.title ?? evaluation.ruleId,
-      jurisdiction: evaluation.jurisdiction.name,
+      // Same presentation mapping as the report view-model: the structured jurisdiction field
+      // is the only source, so a GB rule never reads as the EU.
+      jurisdiction: jurisdictionLabel(evaluation.jurisdiction),
       outcome:
         businessStaticOnly || contactFormStaticOnly
           ? "Nessun rilievo osservato staticamente"
