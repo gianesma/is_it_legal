@@ -12,6 +12,8 @@
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "db:migrate": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database db:migrate",
     "db:migrate:test": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database db:migrate:test",
+    "production:preflight": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database preflight",
+    "production:preflight:examples": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database preflight:examples",
     "test:database": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database test:database",
     "check:all": "pnpm check && pnpm db:migrate:test && pnpm test:database && pnpm worker:check",
     "smoke:e2e": "turbo run build --filter=@site-compliance/worker && pnpm --filter @site-compliance/web test:smoke",

@@ -30,7 +30,9 @@
     "test:database": "vitest run --config vitest.database.config.ts",
     "db:migrate": "node dist/migrate-cli.js",
     "db:migrate:test": "node dist/migrate-cli.js --test",
-    "retention": "node dist/retention-cli.js"
+    "retention": "node dist/retention-cli.js",
+    "preflight": "node dist/preflight-cli.js",
+    "preflight:examples": "node dist/preflight-cli.js --examples"
   },
   "dependencies": {
     "@site-compliance/shared": "workspace:*",
