@@ -1,10 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { publicScanError } from "@site-compliance/shared";
+import {
+  AUDIT_DISCLAIMER,
+  publicScanError,
+  scanReportSchema,
+  summarizeEvaluations,
+} from "@site-compliance/shared";
 import { migrate } from "../src/migrations.js";
 import { createPostgresScanRepository, runScanRetention } from "../src/postgres.js";
 import type { ScanRetentionConfig } from "../src/postgres.js";
 import { createPostgresTestSandbox } from "../src/testing/postgres-sandbox.js";
-import { job, report } from "../src/testing/fixtures.js";
+import { job } from "../src/testing/fixtures.js";
 
 // Fail closed before creating a pool. No fallback to DATABASE_URL or implicit pg environment.
 const sandbox = createPostgresTestSandbox(process.env);
@@ -52,12 +57,33 @@ async function completeOld(
   if (!claim) throw new Error("Missing claim");
   for (const phase of ["collecting_evidence", "evaluating", "finalizing"] as const)
     await repository.updatePhase(id, `token-${id}`, phase, finishedAt);
-  const result = await repository.completeJob(
-    id,
-    `token-${id}`,
-    report(claim.job, status),
-    finishedAt,
-  );
+  // Synthetic report aligned with this scan's timestamps; the shared fixture is historical.
+  const source = scanReportSchema.parse({
+    schemaVersion: "1.1.0",
+    job: { ...claim.job, status, finishedAt },
+    generatedAt: finishedAt,
+    evidence: [],
+    rules: [],
+    evaluations: [],
+    findings: [],
+    limitations: ["Synthetic repository fixture, no collection"],
+    disclaimer: AUDIT_DISCLAIMER,
+    evaluationRun: {
+      catalogVersion: claim.job.catalogVersion,
+      engineVersion: "1.0.0",
+      jurisdictionRegistryVersion: "1.0.0",
+      evaluatedAt: finishedAt,
+      applicability: [],
+      consideredRules: [],
+      appliedRules: [],
+      notApplicableRules: [],
+      undeterminedRules: [],
+      evidenceIds: [],
+      coverageWarnings: [],
+      summary: summarizeEvaluations([], []),
+    },
+  });
+  const result = await repository.completeJob(id, `token-${id}`, source, finishedAt);
   if (result.status !== "updated") throw new Error("Missing terminal state");
 }
 async function failOld(id: string, finishedHoursAgo = 25) {
@@ -85,7 +111,6 @@ describe("PostgreSQL retention sweep", () => {
     await failOld("old-failed", 25);
     await completeOld("recent-completed", 23);
     await failOld("recent-failed", 23);
-    await repository.createJob(job("queued"));
     await repository.createJob(job("running"));
     await repository.claimNext(hoursAgo(1), "running-token");
     // Expired lease still means running: retention must never delete it.
@@ -93,6 +118,7 @@ describe("PostgreSQL retention sweep", () => {
       "UPDATE scan_jobs SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = $1",
       ["running"],
     );
+    await repository.createJob(job("queued"));
     const outcome = await runScanRetention(admin, base);
     expect(outcome.jobCandidates).toBe(3);
     for (const gone of ["old-completed", "old-partial", "old-failed"])
