@@ -23,6 +23,7 @@ beforeEach(async () => {
   await verifyTestDatabase();
   await admin.query("TRUNCATE scan_jobs");
   await admin.query("TRUNCATE scan_quota_counters");
+  await admin.query("TRUNCATE scan_origin_leases");
 });
 afterAll(async () => {
   await sandbox.close();
@@ -35,12 +36,15 @@ const base: ScanRetentionConfig = {
   failedDays: 1,
   quotaWindowSeconds: 60,
   quotaMarginSeconds: 3600,
+  originLeaseDays: 30,
   batchSize: 100,
   maxBatches: 10,
   dryRun: false,
 };
 
-const repository = createPostgresScanRepository(admin);
+// Cooldown disabled: these sweeps exercise many sequential jobs of the same origin and
+// never test coordination, so an immediate re-claim after a release must be possible.
+const repository = createPostgresScanRepository(admin, { originLease: { cooldownMs: 0 } });
 async function completeOld(
   id: string,
   finishedHoursAgo = 25,
@@ -83,7 +87,13 @@ async function completeOld(
       summary: summarizeEvaluations([], []),
     },
   });
-  const result = await repository.completeJob(id, `token-${id}`, source, finishedAt);
+  const result = await repository.completeJob(
+    id,
+    `token-${id}`,
+    claim.origin.originHash,
+    source,
+    finishedAt,
+  );
   if (result.status !== "updated") throw new Error("Missing terminal state");
 }
 async function failOld(id: string, finishedHoursAgo = 25) {
@@ -98,6 +108,7 @@ async function failOld(id: string, finishedHoursAgo = 25) {
   const result = await repository.failJob(
     id,
     `token-${id}`,
+    claim.origin.originHash,
     publicScanError("timeout", "validating_target"),
     finishedAt,
   );
@@ -144,12 +155,18 @@ describe("PostgreSQL retention sweep", () => {
     await completeOld("dry-1");
     await completeOld("dry-2");
     const counted = await runScanRetention(admin, { ...base, dryRun: true });
-    expect(counted).toMatchObject({ batches: 0, jobCandidates: 2, counterCandidates: 0 });
+    expect(counted).toMatchObject({
+      batches: 0,
+      jobCandidates: 2,
+      counterCandidates: 0,
+      originLeaseCandidates: 0,
+    });
     expect(Object.keys(counted).sort()).toEqual([
       "batches",
       "counterCandidates",
       "durationMs",
       "jobCandidates",
+      "originLeaseCandidates",
     ]);
     expect(await repository.findJob("dry-1")).not.toBeNull();
     expect(await repository.findJob("dry-2")).not.toBeNull();
@@ -226,7 +243,7 @@ describe("PostgreSQL retention sweep", () => {
     await runScanRetention(admin, { ...base, dryRun: true });
     const after = await admin.query("SELECT count(*)::int AS n FROM schema_migrations");
     expect(after.rows[0]?.n).toBe(before.rows[0]?.n);
-    expect(after.rows[0]?.n).toBe(8);
+    expect(after.rows[0]?.n).toBe(9);
   });
   it("leaves reads as not-found after the hard delete, including idempotent lookups", async () => {
     await completeOld("gone-with-key", 25, "completed", "retention-key");

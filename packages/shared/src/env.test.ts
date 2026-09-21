@@ -16,6 +16,13 @@ describe("environment boundaries", () => {
       WORKER_HEALTH_ENABLED: false,
       WORKER_HEALTH_HOST: "127.0.0.1",
       WORKER_HEALTH_PORT: 0,
+      SCAN_USER_AGENT: "site-compliance-scanner/0.1.0",
+      SCAN_ROBOTS_ENABLED: false,
+      SCAN_ROBOTS_BYPASS: false,
+      SCAN_PACING_MIN_INTERVAL_MS: 1000,
+      SCAN_ORIGIN_LEASE_MS: 120000,
+      SCAN_ORIGIN_COOLDOWN_MS: 60000,
+      SCAN_HEARTBEAT_MS: 15000,
     });
     expect(parseDatabaseEnv({ DATABASE_URL: "" }).DATABASE_URL).toBeUndefined();
   });
@@ -29,6 +36,116 @@ describe("environment boundaries", () => {
     expect(parseWorkerEnv({ WORKER_HEALTH_PORT: "43123" }).WORKER_HEALTH_PORT).toBe(43123);
     expect(() => parseWorkerEnv({ WORKER_HEALTH_HOST: "0.0.0.0" })).toThrow("WORKER_HEALTH_HOST");
     expect(() => parseWorkerEnv({ WORKER_HEALTH_PORT: "70000" })).toThrow("WORKER_HEALTH_PORT");
+  });
+  it("validates the crawler etiquette configuration conservatively", () => {
+    expect(parseWorkerEnv({}).SCAN_USER_AGENT).toBe("site-compliance-scanner/0.1.0");
+    expect(parseWorkerEnv({}).SCAN_ROBOTS_ENABLED).toBe(false);
+    expect(parseWorkerEnv({}).SCAN_PACING_MIN_INTERVAL_MS).toBe(1000);
+    expect(
+      parseWorkerEnv({ SCAN_USER_AGENT: "crawler-x/1.0 (+https://example.com/info)" })
+        .SCAN_USER_AGENT,
+    ).toBe("crawler-x/1.0 (+https://example.com/info)");
+    for (const invalid of [
+      { SCAN_USER_AGENT: "Mozilla/5.0" },
+      { SCAN_USER_AGENT: "curl/8.1" },
+      { SCAN_USER_AGENT: "chrome/120" },
+      { SCAN_USER_AGENT: "tool/1.0 (+http://example.com)" },
+      { SCAN_USER_AGENT: "tool/1.0 (contatto: qualcuno@example.com)" },
+      { SCAN_PACING_MIN_INTERVAL_MS: "60001" },
+    ])
+      expect(() => parseWorkerEnv(invalid)).toThrow();
+    expect(() => parseWorkerEnv({ NODE_ENV: "production", SCAN_NETWORK_ENABLED: "true" })).toThrow(
+      "SCAN_USER_AGENT",
+    );
+    expect(
+      parseWorkerEnv({
+        NODE_ENV: "production",
+        SCAN_NETWORK_ENABLED: "true",
+        SCAN_ROBOTS_ENABLED: "true",
+        SCAN_REPOSITORY: "postgresql",
+        DATABASE_URL: "postgresql://localhost/dev",
+        SCAN_USER_AGENT: "crawler-x/1.0 (+https://example.com/info)",
+      }).SCAN_USER_AGENT,
+    ).toBe("crawler-x/1.0 (+https://example.com/info)");
+  });
+  it("fails closed in production when robots or pacing are missing for network scanning", () => {
+    const production = {
+      NODE_ENV: "production",
+      SCAN_NETWORK_ENABLED: "true",
+      SCAN_USER_AGENT: "crawler-x/1.0 (+https://example.com/info)",
+      SCAN_REPOSITORY: "postgresql",
+      DATABASE_URL: "postgresql://localhost/dev",
+    };
+    // Robots mandatory with network scanning: the rejection happens in configuration
+    // parsing, before any pool, DNS, socket or health readiness.
+    expect(() => parseWorkerEnv({ ...production, SCAN_ROBOTS_ENABLED: "false" })).toThrow(
+      "SCAN_ROBOTS_ENABLED",
+    );
+    expect(() =>
+      parseWorkerEnv({
+        ...production,
+        SCAN_ROBOTS_ENABLED: "true",
+        SCAN_PACING_MIN_INTERVAL_MS: "0",
+      }),
+    ).toThrow("SCAN_PACING_MIN_INTERVAL_MS");
+    expect(() => parseWorkerEnv({ ...production, SCAN_ROBOTS_BYPASS: "true" })).toThrow(
+      "SCAN_ROBOTS_BYPASS",
+    );
+    expect(parseWorkerEnv({ ...production, SCAN_ROBOTS_ENABLED: "true" }).SCAN_ROBOTS_ENABLED).toBe(
+      true,
+    );
+    // Without the daemon or network scanning the gate stays open.
+    expect(
+      parseWorkerEnv({
+        NODE_ENV: "production",
+        SCAN_ROBOTS_ENABLED: "false",
+        SCAN_USER_AGENT: "crawler-x/1.0 (+https://example.com/info)",
+      }).SCAN_ROBOTS_ENABLED,
+    ).toBe(false);
+    // The bypass is explicit and local/test-only.
+    expect(
+      parseWorkerEnv({ NODE_ENV: "test", SCAN_ROBOTS_BYPASS: "true", SCAN_ROBOTS_ENABLED: "true" })
+        .SCAN_ROBOTS_BYPASS,
+    ).toBe(true);
+  });
+  it("requires distributed per-origin coordination in production network scanning", () => {
+    const production = {
+      NODE_ENV: "production",
+      SCAN_NETWORK_ENABLED: "true",
+      SCAN_USER_AGENT: "crawler-x/1.0 (+https://example.com/info)",
+      SCAN_ROBOTS_ENABLED: "true",
+      SCAN_PACING_MIN_INTERVAL_MS: "1000",
+      DATABASE_URL: "postgresql://localhost/dev",
+    };
+    // No in-memory fallback: the PostgreSQL repository is mandatory.
+    expect(() => parseWorkerEnv({ ...production })).toThrow("SCAN_REPOSITORY");
+    // The heartbeat must renew both leases strictly before expiry.
+    expect(() =>
+      parseWorkerEnv({
+        ...production,
+        SCAN_REPOSITORY: "postgresql",
+        SCAN_HEARTBEAT_MS: "120000",
+      }),
+    ).toThrow("SCAN_HEARTBEAT_MS");
+    expect(() =>
+      parseWorkerEnv({
+        ...production,
+        SCAN_REPOSITORY: "postgresql",
+        SCAN_ORIGIN_LEASE_MS: "10000",
+        SCAN_HEARTBEAT_MS: "15000",
+      }),
+    ).toThrow("SCAN_HEARTBEAT_MS");
+    // Coherent and conservative defaults pass the gate.
+    expect(
+      parseWorkerEnv({ ...production, SCAN_REPOSITORY: "postgresql" }).SCAN_ORIGIN_COOLDOWN_MS,
+    ).toBe(60000);
+    // Without network scanning the coordination gate stays open.
+    expect(
+      parseWorkerEnv({
+        NODE_ENV: "production",
+        SCAN_USER_AGENT: "crawler-x/1.0 (+https://example.com/info)",
+      }).SCAN_REPOSITORY,
+    ).toBe("memory");
   });
   it("requires an explicit repository selection and a URL for PostgreSQL", () => {
     expect(parseWorkerEnv({ DATABASE_URL: "postgresql://localhost/dev" }).SCAN_REPOSITORY).toBe(

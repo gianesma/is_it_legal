@@ -90,6 +90,7 @@ async function connect(
   url: URL,
   selectedAddress: string,
   signal: AbortSignal,
+  headers?: Readonly<Record<string, string>>,
 ): Promise<PinnedConnection> {
   checkAborted(signal);
   parsePublicHttpUrl(url.href);
@@ -183,7 +184,8 @@ async function connect(
                 Host: url.host,
                 "Accept-Encoding": "identity",
                 Connection: "close",
-                "User-Agent": "site-compliance-scanner/0.1.0",
+                // Identifiable application token; the engine supplies the validated value.
+                ...(headers ?? {}),
               },
             },
             (incoming) => {

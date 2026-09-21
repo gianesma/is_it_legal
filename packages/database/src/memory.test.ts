@@ -11,11 +11,11 @@ import type { ManagedScanJob } from "@site-compliance/shared";
 import { createMemoryScanRepository } from "./index.js";
 
 const time = "2026-09-19T10:00:00Z";
-function job(id = "one", key?: string) {
+function job(id = "one", key?: string, url = "https://example.com/") {
   return managedScanJobSchema.parse({
     id,
     ...scanSubmissionSchema.parse({
-      url: "https://example.com/",
+      url,
       operatorCountry: "IT",
       targetMarkets: [{ kind: "country", countryCode: "FR" }],
       idempotencyKey: key,
@@ -79,10 +79,18 @@ describe("single-instance atomic memory repository", () => {
       collector: { id: "http-transport", version: "1.0.0" },
       data: { partial: true, errorCode: "network_error" },
     });
-    await expect(repository.completeJob("one", "token", input, time)).rejects.toThrow();
+    await expect(
+      repository.completeJob("one", "token", claim.origin.originHash, input, time),
+    ).rejects.toThrow();
     expect((await repository.findJob("one"))?.status).toBe("running");
     input.job.status = "partial";
-    const saved = await repository.completeJob("one", "token", input, time);
+    const saved = await repository.completeJob(
+      "one",
+      "token",
+      claim.origin.originHash,
+      input,
+      time,
+    );
     if (saved.status !== "updated") throw new Error("Missing update");
     expect(saved.job.status).toBe("partial");
     expect(saved.job.error).toBeUndefined();
@@ -109,8 +117,8 @@ describe("single-instance atomic memory repository", () => {
   });
   it("creates separate unkeyed jobs and has stable queue ordering", async () => {
     const repository = createMemoryScanRepository();
-    await repository.createJob(job("b"));
-    await repository.createJob(job("a"));
+    await repository.createJob(job("b", undefined, "https://b.example.com/"));
+    await repository.createJob(job("a", undefined, "https://a.example.com/"));
     expect((await repository.claimNext(time, "a-token"))?.job.id).toBe("a");
     expect((await repository.claimNext(time, "b-token"))?.job.id).toBe("b");
   });
@@ -153,11 +161,19 @@ describe("single-instance atomic memory repository", () => {
       repository.updatePhase("one", "token", "collecting_evidence", time),
     ).resolves.toEqual({ status: "invalid_state" });
     await expect(
-      repository.failJob("one", "token", publicScanError("timeout", "waiting"), time),
+      repository.failJob(
+        "one",
+        "token",
+        "0".repeat(64),
+        publicScanError("timeout", "waiting"),
+        time,
+      ),
     ).resolves.toEqual({ status: "invalid_state" });
     const claim = await repository.claimNext(time, "token");
     if (!claim) throw new Error("Missing claim");
-    await expect(repository.completeJob("one", "token", report(claim.job), time)).resolves.toEqual({
+    await expect(
+      repository.completeJob("one", "token", claim.origin.originHash, report(claim.job), time),
+    ).resolves.toEqual({
       status: "invalid_state",
     });
     await expect(
@@ -183,7 +199,13 @@ describe("single-instance atomic memory repository", () => {
       await repository.updatePhase("one", "token", "evaluating", time);
       await repository.updatePhase("one", "token", "finalizing", time);
       const source = report(claim.job, status);
-      const result = await repository.completeJob("one", "token", source, time);
+      const result = await repository.completeJob(
+        "one",
+        "token",
+        claim.origin.originHash,
+        source,
+        time,
+      );
       if (result.status !== "updated") throw new Error("Missing update");
       expect(result.job).toMatchObject({
         status,
@@ -198,11 +220,19 @@ describe("single-instance atomic memory repository", () => {
         "Synthetic repository fixture, no collection",
       ]);
       expect(await repository.claimNext(time, "again")).toBeNull();
-      await expect(repository.completeJob("one", "token", source, time)).resolves.toEqual({
+      await expect(
+        repository.completeJob("one", "token", claim.origin.originHash, source, time),
+      ).resolves.toEqual({
         status: "invalid_state",
       });
       await expect(
-        repository.failJob("one", "token", publicScanError("timeout", "finalizing"), time),
+        repository.failJob(
+          "one",
+          "token",
+          claim.origin.originHash,
+          publicScanError("timeout", "finalizing"),
+          time,
+        ),
       ).resolves.toEqual({ status: "invalid_state" });
     },
   );
@@ -212,21 +242,26 @@ describe("single-instance atomic memory repository", () => {
     await repository.updatePhase("one", "token", "evaluating", time);
     await repository.updatePhase("one", "token", "finalizing", time);
     const wrong = report({ ...claim.job, catalogVersion: "1.0.0" });
-    await expect(repository.completeJob("one", "token", wrong, time)).rejects.toThrow();
+    await expect(
+      repository.completeJob("one", "token", claim.origin.originHash, wrong, time),
+    ).rejects.toThrow();
     const otherRequest = report({
       ...claim.job,
       request: { ...claim.job.request, operatorCountry: "GB" },
     });
-    await expect(repository.completeJob("one", "token", otherRequest, time)).rejects.toThrow();
+    await expect(
+      repository.completeJob("one", "token", claim.origin.originHash, otherRequest, time),
+    ).rejects.toThrow();
     expect(await repository.findReport("one")).toBeNull();
     expect((await repository.findJob("one"))?.status).toBe("running");
   });
   it("stores only public failure at its current phase and leaves no report", async () => {
-    const { repository } = await acquired();
+    const { repository, claim } = await acquired();
     await repository.updatePhase("one", "token", "collecting_evidence", time);
     const result = await repository.failJob(
       "one",
       "token",
+      claim.origin.originHash,
       publicScanError("timeout", "collecting_evidence"),
       time,
     );

@@ -13,16 +13,55 @@ import type { Mutation } from "./transitions.js";
 import { originKeySha256, parseScanQuotaConfig, windowStartOf } from "./quotas.js";
 import type { ScanQuotaConfig } from "./quotas.js";
 
+/** Origin hash format, shared with the migration CHECK and the quota counters. */
+const ORIGIN_HASH_PATTERN = /^[0-9a-f]{64}$/;
+function requireOriginHash(originHash: string): void {
+  if (!ORIGIN_HASH_PATTERN.test(originHash)) throw new Error("Invalid repository operation");
+}
+function parseOriginLeaseOptions(
+  input: unknown,
+  jobLeaseMs: number,
+): { leaseMs: number; cooldownMs: number } {
+  const source = (input ?? {}) as { leaseMs?: unknown; cooldownMs?: unknown };
+  if (source === null || typeof source !== "object" || Array.isArray(source))
+    throw new Error("Invalid origin lease configuration");
+  const leaseMs =
+    source.leaseMs === undefined ? undefined : scanLeaseDurationSchema.parse(source.leaseMs);
+  const cooldownMs = source.cooldownMs === undefined ? 60_000 : source.cooldownMs;
+  if (
+    !Number.isInteger(cooldownMs) ||
+    (cooldownMs as number) < 0 ||
+    (cooldownMs as number) > 86_400_000
+  )
+    throw new Error("Invalid origin lease configuration");
+  return { leaseMs: leaseMs ?? jobLeaseMs, cooldownMs: cooldownMs as number };
+}
+interface OriginLeaseRecord {
+  token?: string | undefined;
+  jobId?: string | undefined;
+  acquiredAt?: number | undefined;
+  expires?: number | undefined;
+  releasedAt?: number | undefined;
+  nextAllowedAt: number;
+}
+
 /** Atomic only within this instance/event loop; clock injection keeps lease tests offline. */
 export function createMemoryScanRepository(
-  options: { clock?: () => number; leaseMs?: number; quotas?: ScanQuotaConfig } = {},
+  options: {
+    clock?: () => number;
+    leaseMs?: number;
+    quotas?: ScanQuotaConfig;
+    originLease?: { leaseMs?: number; cooldownMs?: number };
+  } = {},
 ): ScanRepository {
   const clock = options.clock ?? Date.now;
   const leaseMs = scanLeaseDurationSchema.parse(options.leaseMs);
   const quotas = parseScanQuotaConfig(options.quotas);
+  const originLease = parseOriginLeaseOptions(options.originLease, leaseMs);
   const jobs = new Map<string, { job: ManagedScanJob; token?: string; expires?: number }>();
   const keys = new Map<string, string>();
   const counters = new Map<string, number>();
+  const leases = new Map<string, OriginLeaseRecord>();
   const counterKey = (scope: string, windowStart: number, key: string) =>
     `${scope}\n${windowStart}\n${key}`;
   function owned(id: string, token: string) {
@@ -32,6 +71,12 @@ export function createMemoryScanRepository(
     if (record.token !== token || record.expires === undefined || record.expires <= clock())
       return { status: "ownership_lost" as const };
     return record;
+  }
+  function originOwned(originHash: string, token: string) {
+    const entry = leases.get(originHash);
+    if (!entry || entry.token !== token || entry.expires === undefined || entry.expires <= clock())
+      return false;
+    return true;
   }
   function mutate(
     id: string,
@@ -45,6 +90,32 @@ export function createMemoryScanRepository(
     if (result.status === "updated") {
       if (result.job.status === "running") record.job = result.job;
       else jobs.set(id, { job: result.job });
+    }
+    return structuredClone(result);
+  }
+  /** Terminal finalization releases the origin lease with the cooldown, atomically with the
+   * terminal state; a stale or expired token releases nothing and nothing is persisted. */
+  function finalize(
+    id: string,
+    token: string,
+    originHash: string,
+    mutation: Mutation,
+    updatedAt: string,
+  ): JobMutationResult {
+    requireOriginHash(originHash);
+    const record = owned(id, token);
+    if ("status" in record) return record;
+    if (!originOwned(originHash, token)) return { status: "ownership_lost" };
+    const result = transition(record.job, mutation, updatedAt);
+    if (result.status === "updated") {
+      const entry = leases.get(originHash);
+      const now = clock();
+      leases.set(originHash, {
+        nextAllowedAt: now + originLease.cooldownMs,
+        releasedAt: now,
+        acquiredAt: entry?.acquiredAt,
+      });
+      jobs.set(id, { job: result.job });
     }
     return structuredClone(result);
   }
@@ -126,7 +197,7 @@ export function createMemoryScanRepository(
       if ([...jobs.values()].some((record) => record.token === token))
         throw new Error("Invalid repository operation");
       const now = clock();
-      const record = [...jobs.values()]
+      const candidates = [...jobs.values()]
         .filter(
           (record) =>
             record.job.status === "queued" ||
@@ -138,40 +209,72 @@ export function createMemoryScanRepository(
           (a, b) =>
             Date.parse(a.job.createdAt) - Date.parse(b.job.createdAt) ||
             (a.job.id < b.job.id ? -1 : a.job.id > b.job.id ? 1 : 0),
-        )[0];
-      if (!record) return null;
-      if (Date.parse(claimedAt) < Date.parse(record.job.updatedAt))
-        throw new Error("Invalid repository operation");
-      record.job = managedScanJobSchema.parse({
-        ...record.job,
-        status: "running",
-        phase: record.job.status === "queued" ? "validating_target" : record.job.phase,
-        startedAt: record.job.startedAt ?? claimedAt,
-        updatedAt: claimedAt,
-        attempt: record.job.attempt + 1,
-      });
-      record.token = token;
-      record.expires = now + leaseMs;
-      return {
-        job: structuredClone(record.job),
-        token,
-        leaseExpiresAt: new Date(record.expires).toISOString(),
-      };
+        );
+      for (const record of candidates) {
+        const originHash = originKeySha256(record.job.request.url);
+        const entry = leases.get(originHash);
+        const claimable =
+          !entry ||
+          (entry.token === undefined && now >= entry.nextAllowedAt) ||
+          (entry.token !== undefined && entry.expires !== undefined && entry.expires <= now);
+        if (!claimable) continue; // origin held or cooling down: next candidate
+        if (Date.parse(claimedAt) < Date.parse(record.job.updatedAt))
+          throw new Error("Invalid repository operation");
+        record.job = managedScanJobSchema.parse({
+          ...record.job,
+          status: "running",
+          phase: record.job.status === "queued" ? "validating_target" : record.job.phase,
+          startedAt: record.job.startedAt ?? claimedAt,
+          updatedAt: claimedAt,
+          attempt: record.job.attempt + 1,
+        });
+        record.token = token;
+        record.expires = now + leaseMs;
+        leases.set(originHash, {
+          token,
+          jobId: record.job.id,
+          acquiredAt: now,
+          expires: now + originLease.leaseMs,
+          nextAllowedAt: now,
+        });
+        return {
+          job: structuredClone(record.job),
+          token,
+          leaseExpiresAt: new Date(record.expires).toISOString(),
+          origin: {
+            originHash,
+            leaseExpiresAt: new Date(now + originLease.leaseMs).toISOString(),
+          },
+        };
+      }
+      return null;
     },
-    async renewLease(id, token) {
+    async renewLease(id, token, originHash) {
+      requireOriginHash(originHash);
       const record = owned(id, token);
       if ("status" in record) return record;
-      record.expires = Math.max(record.expires ?? 0, clock() + leaseMs);
+      if (!originOwned(originHash, token)) return { status: "ownership_lost" };
+      const now = clock();
+      record.expires = Math.max(record.expires ?? 0, now + leaseMs);
+      const entry = leases.get(originHash);
+      leases.set(originHash, {
+        token,
+        jobId: entry?.jobId,
+        acquiredAt: entry?.acquiredAt,
+        expires: Math.max(entry?.expires ?? 0, now + originLease.leaseMs),
+        releasedAt: entry?.releasedAt,
+        nextAllowedAt: entry?.nextAllowedAt ?? now,
+      });
       return { status: "updated", job: structuredClone(record.job) };
     },
     async updatePhase(id, token, phase, updatedAt) {
       return mutate(id, token, { kind: "phase", phase }, updatedAt);
     },
-    async completeJob(id, token, report, updatedAt) {
-      return mutate(id, token, { kind: "complete", report }, updatedAt);
+    async completeJob(id, token, originHash, report, updatedAt) {
+      return finalize(id, token, originHash, { kind: "complete", report }, updatedAt);
     },
-    async failJob(id, token, error, updatedAt) {
-      return mutate(id, token, { kind: "fail", error }, updatedAt);
+    async failJob(id, token, originHash, error, updatedAt) {
+      return finalize(id, token, originHash, { kind: "fail", error }, updatedAt);
     },
     async findReport(id) {
       return structuredClone(jobs.get(id)?.job.report ?? null);

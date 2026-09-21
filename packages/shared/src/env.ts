@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { countryCodeSchema } from "./domain.js";
+import { DEFAULT_SCAN_USER_AGENT } from "./identity.js";
 
 const base = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -73,10 +74,87 @@ const worker = base
     WORKER_HEALTH_HOST: z.enum(["127.0.0.1", "::1", "localhost"]).default("127.0.0.1"),
     /** 0 binds an ephemeral port (tests); explicit ports must be validated by the operator. */
     WORKER_HEALTH_PORT: z.coerce.number().int().min(0).max(65535).default(0),
+    /** Crawler etiquette: identifiable User-Agent on every request. */
+    SCAN_USER_AGENT: z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(
+        /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+( \(\+https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._/-]*)?\))?$/,
+      )
+      .default(DEFAULT_SCAN_USER_AGENT),
+    /** robots.txt evaluation before the homepage (opt-in; required before public deploy). */
+    SCAN_ROBOTS_ENABLED: scanApiEnabled,
+    /** Local/test-only opt-in to skip robots evaluation; refused in production. */
+    SCAN_ROBOTS_BYPASS: scanApiEnabled,
+    /** Minimum interval between requests to the same origin, in ms; 0 disables pacing. */
+    SCAN_PACING_MIN_INTERVAL_MS: z.coerce.number().int().min(0).max(60000).default(1000),
+    /** Per-origin lease held by one worker across processes; recovered only at expiry. */
+    SCAN_ORIGIN_LEASE_MS: scanLeaseDurationSchema,
+    /** Global cooldown after an origin lease release, on the PostgreSQL clock; 0 disables it. */
+    SCAN_ORIGIN_COOLDOWN_MS: quotaLimit(0, 86400000, 60000),
+    /** Heartbeat interval renewing job and origin leases together, atomically. */
+    SCAN_HEARTBEAT_MS: quotaLimit(1000, 600000, 15000),
   })
   .superRefine((value, context) => {
     if (value.SCAN_REPOSITORY === "postgresql" && !value.DATABASE_URL)
       context.addIssue({ code: "custom", path: ["DATABASE_URL"], message: "Required" });
+    if (value.NODE_ENV === "production" && !value.SCAN_USER_AGENT.includes("(+https://"))
+      context.addIssue({
+        code: "custom",
+        path: ["SCAN_USER_AGENT"],
+        message: "Production requires an HTTPS contact URL in the User-Agent",
+      });
+    if (
+      /^(Mozilla\/|Chrome\/|Safari\/|curl\/|python-requests\/|Go-http-client\/|Java\/)/i.test(
+        value.SCAN_USER_AGENT,
+      )
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["SCAN_USER_AGENT"],
+        message: "Browser-like User-Agent values are not allowed",
+      });
+    // Production gate: with network scanning enabled the crawler etiquette is mandatory.
+    // The configuration is rejected here, before any pool, DNS, socket or health readiness.
+    const networkScanning = value.WORKER_RUN_DAEMON || value.SCAN_NETWORK_ENABLED;
+    if (value.NODE_ENV === "production" && networkScanning) {
+      if (!value.SCAN_ROBOTS_ENABLED && !value.SCAN_ROBOTS_BYPASS)
+        context.addIssue({
+          code: "custom",
+          path: ["SCAN_ROBOTS_ENABLED"],
+          message: "Required in production with network scanning",
+        });
+      if (value.SCAN_PACING_MIN_INTERVAL_MS <= 0)
+        context.addIssue({
+          code: "custom",
+          path: ["SCAN_PACING_MIN_INTERVAL_MS"],
+          message: "Production network scanning requires pacing",
+        });
+      // Distributed per-origin coordination is mandatory: no in-memory fallback, and the
+      // heartbeat must be able to renew both leases strictly before their expiry.
+      if (value.SCAN_REPOSITORY !== "postgresql")
+        context.addIssue({
+          code: "custom",
+          path: ["SCAN_REPOSITORY"],
+          message: "Required in production with network scanning",
+        });
+      if (
+        value.SCAN_HEARTBEAT_MS >= value.SCAN_LEASE_MS ||
+        value.SCAN_HEARTBEAT_MS >= value.SCAN_ORIGIN_LEASE_MS
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["SCAN_HEARTBEAT_MS"],
+          message: "Production network scanning requires the heartbeat to renew before expiry",
+        });
+    }
+    if (value.NODE_ENV === "production" && value.SCAN_ROBOTS_BYPASS)
+      context.addIssue({
+        code: "custom",
+        path: ["SCAN_ROBOTS_BYPASS"],
+        message: "Not allowed in production",
+      });
   });
 
 function parseEnv<T>(schema: z.ZodType<T>, input: unknown): T {
@@ -128,6 +206,7 @@ const retention = base
     SCAN_RETENTION_QUOTA_MARGIN_SECONDS: quotaLimit(0, 86400, 3600),
     SCAN_RETENTION_BATCH_SIZE: quotaLimit(1, 1000, 100),
     SCAN_RETENTION_MAX_BATCHES: quotaLimit(1, 100, 10),
+    SCAN_RETENTION_ORIGIN_LEASE_DAYS: quotaLimit(1, 3650, 30),
   })
   .superRefine((value, context) => {
     if (!value.DATABASE_URL)

@@ -207,7 +207,7 @@ export function createScanApplication(dependencies: {
         return failure(publicScanError("internal_error", "waiting"));
       }
       if (!claim) return { ok: true, value: null };
-      const { token } = claim;
+      const { token, origin } = claim;
       let current = claim.job;
       let acceptingProgress = true;
       let progressFailed = false;
@@ -220,7 +220,7 @@ export function createScanApplication(dependencies: {
         executorPhase = phase;
         // Recovery replays the executor while preserving monotone persisted progress.
         const before = runningScanPhaseSchema.options.findIndex((item) => item === current.phase);
-        const renewed = await repository.renewLease(current.id, token);
+        const renewed = await repository.renewLease(current.id, token, origin.originHash);
         if (renewed.status !== "updated") throw new ScanExecutionError("internal_error");
         if (next < before) return;
         const result = await repository.updatePhase(current.id, token, phase, now());
@@ -258,7 +258,13 @@ export function createScanApplication(dependencies: {
           ...report,
           job: { ...report.job, status },
         });
-        const completed = await repository.completeJob(current.id, token, finalizedReport, now());
+        const completed = await repository.completeJob(
+          current.id,
+          token,
+          origin.originHash,
+          finalizedReport,
+          now(),
+        );
         if (completed.status !== "updated")
           return failure(publicScanError("internal_error", current.phase));
         current = completed.job;
@@ -278,6 +284,7 @@ export function createScanApplication(dependencies: {
           const saved = await repository.failJob(
             current.id,
             token,
+            origin.originHash,
             sanitizeScanFailure(progressFailed ? undefined : error, current.phase),
             timestamp,
           );

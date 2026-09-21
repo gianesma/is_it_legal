@@ -14,7 +14,11 @@ describe("resolveWorkerExecutorMode", () => {
     ).toBe("fixture");
     expect(() =>
       resolveWorkerExecutorMode(
-        parseWorkerEnv({ WORKER_FIXTURE_EXECUTOR: "true", NODE_ENV: "production" }),
+        parseWorkerEnv({
+          WORKER_FIXTURE_EXECUTOR: "true",
+          NODE_ENV: "production",
+          SCAN_USER_AGENT: "crawler-x/1.0 (+https://example.com/info)",
+        }),
       ),
     ).toThrow("not allowed in production");
   });

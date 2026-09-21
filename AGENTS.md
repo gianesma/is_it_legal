@@ -134,6 +134,88 @@ di invio, senza duplicazioni geografiche). I cataloghi 1.0.0–1.3.0 restano cie
 al flusso; dispatcher esplicito senza fallback per versioni sconosciute; migrazione
 006 forward-only; lo schema dei report storici resta invariato.
 
+## Buona condotta del crawler
+
+Ogni richiesta porta uno User-Agent applicativo stabile e validato
+(`SCAN_USER_AGENT`; default `site-compliance-scanner/0.1.0`, mai un browser
+comune; in produzione è richiesto il contatto HTTPS `(+https://...)` e i token
+browser-like sono rifiutati). Con `SCAN_ROBOTS_ENABLED=true` il collector
+recupera `/robots.txt` una sola volta per origine, prima della homepage, sulla
+stessa sessione sicura (consuma i budget), con redirect soggetti ai controlli
+SSRF/allowlist e nessun contenuto conservato. Semantica di matching completa
+della RFC 9309, sviluppata sulla RFC senza consultazione runtime: il pattern
+corrisponde al primo ottetto del path URI (§2.2.2), `*` in qualsiasi posizione
+e di qualunque lunghezza, slash compresa (§5.1), `$` come ancoraggio dell'intero
+pattern alla fine del path, nomi direttiva case-insensitive con valori
+case-sensitive, gruppi multipli e più User-Agent uniti, `#` non percent-encoded
+che avvia un commento ovunque nella riga (ABNF `EOL = *WS [comment] NL`, senza
+spazio precedente richiesto) con `%23` che resta ottetto letterale del pattern,
+Disallow vuota senza effetto, normalizzazione percent-encoding della RFC
+(ottetti ASCII non riservati decodificati su entrambi i lati, riservati mai
+decodificati, ottetti non-ASCII percent-codificati su entrambi i lati prima del
+confronto, §2.2.1), regola più specifica (maggior numero di ottetti dello span
+corrispondente) con parità a favore di Allow. Il matcher è un programma
+dinamico rolling completo (KMP per segmento, nessuna scelta greedy, nessun
+backtracking, nessuna regex/ReDoS): costo deterministico O(segmenti × (path +
+pattern)) per regola, verificato esaustivamente contro un oracle di riferimento
+su alfabeti piccoli (test differenziale). Restano escluse, e vengono ignorate
+come consente la RFC, le direttive non di matching (Sitemap, Crawl-delay, ...).
+Fail closed: UTF-8 invalido (anche spezzato tra chunk), pattern non
+interpretabile, percent-encoding malformato nelle regole, righe/regole/pattern/
+complessità oltre limite bloccano la scansione con codice tecnico sanitizzato.
+Streaming: limite di parsing 500 KiB esatti (512000 byte, minimo RFC §2.5),
+`Content-Length` oltre il limite rifiutato prima di leggere il body, body
+chunked interrotto al primo chunk oltre soglia, parsing incrementale per riga
+con decoder UTF-8 fatal — il body non viene mai conservato intero, solo la riga
+corrente — byte letti conteggiati nel budget di sessione, connessione chiusa e
+mai riusata; il fallback su trasporti senza hook additivo conserva il corpo
+intero entro lo stesso limite. Limiti implementativi aggiuntivi, documentati
+come tali e senza pretesa di conformità completa per file che li superano:
+riga direttiva ≤ 4096 byte (post-commento), ≤ 1024 regole, pattern ≤ 1024 byte,
+≤ 32 segmenti `*`, path candidato ≤ 4096 byte e budget di matching a priori
+8 M operazioni — ogni superamento è fail-closed (file rifiutato o candidato
+bloccato), mai interpretazione permissiva. 404/410 consentono,
+401/403/429 bloccano senza retry, 5xx/timeout/TLS/DNS/redirect bloccato/file
+malformato o oltre limite falliscono chiusi. Una pagina vietata non viene mai
+richiesta (solo un conteggio in limitazione) e robots.txt non è autenticazione
+né prova di autorizzazione. Pacing per origine con intervallo minimo validato
+(`SCAN_PACING_MIN_INTERVAL_MS`, default 1000), clock/sleep iniettati e
+cancellabili; concorrenza 1; nessun coordinamento distribuito tra worker in
+questo incremento (limite documentato). Gate produttivo: con
+`NODE_ENV=production` e scansione di rete/daemon abilitata, robots attivo,
+User-Agent con contatto HTTPS e pacing > 0 sono obbligatori e la configurazione
+incompleta è rifiutata prima di pool, DNS, socket o readiness; il bypass
+(`SCAN_ROBOTS_BYPASS`) è solo locale/test ed è vietato in produzione.
+
+## Coordinamento distribuito per origine
+
+L'identità di origine è lo SHA-256 dell'origine canonica calcolato con le
+utility URL esistenti (`originKeySha256`) prima di ogni persistenza: mai
+origine, hostname o URL aggiuntivi, mai l'hash in API, log o report, e il
+replay idempotente conserva la stessa origine. La migrazione forward-only 009
+crea `scan_origin_leases` (owner token, scadenza, `next_allowed_at`); le righe
+storiche pre-009 non hanno lease e vengono trattate come origine assente al
+claim, serializzando prudentemente la transizione. Un solo owner attivo per
+origine tra worker/processi/pool: claim job e acquisizione origin lease nella
+stessa transazione; se la prima origine in coda è occupata il worker acquisisce
+un job di un'altra origine (batch limitato, nessuno starvation né loop
+aggressivo); origini diverse procedono in parallelo. Heartbeat rinnova job e
+origin lease atomici; la perdita di una delle due ownership interrompe subito
+senza persistere nulla. La finalizzazione terminale rilascia l'origin lease
+nella stessa transazione e applica un cooldown configurabile e validato sul
+clock PostgreSQL; dopo un crash la lease è recuperabile solo a scadenza, il
+token stale non rinnova, non rilascia, non finalizza, e lo shutdown con job
+running conserva la lease fino alla scadenza. Nessun advisory lock su
+connessioni dedicate durante la scansione. Configurazione: durate
+lease/cooldown/heartbeat validate e coerenti (`SCAN_ORIGIN_LEASE_MS`,
+`SCAN_ORIGIN_COOLDOWN_MS`, `SCAN_HEARTBEAT_MS`; in produzione la rete richiede
+repository PostgreSQL — mai fallback memory — e heartbeat strettamente
+inferiore a entrambe le scadenze); il pacing intra-scan resta invariato. La
+retention elimina solo origin lease rilasciate e molto oltre il cooldown, mai
+lease attive; la readiness include la 009; i log portano soltanto
+eventi/codici/conteggi, mai l'origin hash. L'adapter memory replica lo stesso
+comportamento osservabile con clock iniettato (solo test/sviluppo).
+
 ## Health, readiness e osservabilità
 
 Web: `GET /api/health/live` risponde senza toccare DB o configurazione;

@@ -18,6 +18,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await verifyTestDatabase();
   await admin.query("TRUNCATE scan_jobs");
+  await admin.query("TRUNCATE scan_origin_leases");
 });
 afterAll(async () => {
   await sandbox.close();
@@ -27,11 +28,27 @@ afterAll(async () => {
 repositoryContract("PostgreSQL shared lifecycle contract", async () => {
   const pool = sandbox.createPool();
   return {
-    repository: createPostgresScanRepository(pool),
+    repository: createPostgresScanRepository(pool, {
+      leaseMs: 5000,
+      originLease: { leaseMs: 1000, cooldownMs: 500 },
+    }),
     async expire() {
       await verifyTestDatabase();
       await admin.query(
-        "UPDATE scan_jobs SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE status = 'running'",
+        "UPDATE scan_jobs SET lease_expires_at = clock_timestamp() - interval '6 second' WHERE status = 'running'",
+      );
+      await admin.query(
+        "UPDATE scan_origin_leases SET expires_at = clock_timestamp() - interval '6 second' WHERE owner_token IS NOT NULL",
+      );
+    },
+    async advance(ms) {
+      await admin.query(
+        `UPDATE scan_origin_leases SET
+         acquired_at = acquired_at - $1 * interval '1 millisecond',
+         expires_at = expires_at - $1 * interval '1 millisecond',
+         released_at = released_at - $1 * interval '1 millisecond',
+         next_allowed_at = next_allowed_at - $1 * interval '1 millisecond'`,
+        [ms],
       );
     },
     async close() {
@@ -56,7 +73,7 @@ describe("PostgreSQL storage and SQL integrity", () => {
     expect((await admin.query("SELECT * FROM schema_migrations ORDER BY name")).rows).toEqual(
       before.rows,
     );
-    expect(before.rows).toHaveLength(8);
+    expect(before.rows).toHaveLength(9);
   });
   it("applies 006 incrementally on a schema at 005, preserving historical rows and history", async () => {
     await clearSchema();
@@ -70,6 +87,7 @@ describe("PostgreSQL storage and SQL integrity", () => {
       "006_contact_form_catalog.sql",
       "007_scan_quota_counters.sql",
       "008_retention_indexes.sql",
+      "009_origin_leases.sql",
     ]);
     // A schema migrated with the historical runner at 005 keeps a persisted 1.3.0 job.
     await inTransaction(admin, async (client) => {
@@ -167,8 +185,8 @@ describe("PostgreSQL storage and SQL integrity", () => {
   });
   it("skips a row held by another connection and acquires the next oldest", async () => {
     const repository = createPostgresScanRepository(admin);
-    await repository.createJob(job("a"));
-    await repository.createJob(job("b"));
+    await repository.createJob(job("a", undefined, undefined, "https://a.example.com/"));
+    await repository.createJob(job("b", undefined, undefined, "https://b.example.com/"));
     await inTransaction(admin, async (locker) => {
       const first = await locker.query("SELECT pg_backend_pid() AS pid");
       const second = await admin.query("SELECT pg_backend_pid() AS pid");
@@ -181,7 +199,8 @@ describe("PostgreSQL storage and SQL integrity", () => {
   it("renews from database time and never shortens an existing lease", async () => {
     const repository = createPostgresScanRepository(admin, { leaseMs: 1000 });
     await repository.createJob(job());
-    await repository.claimNext(time, "owner");
+    const claim = await repository.claimNext(time, "owner");
+    if (!claim) throw new Error("Missing claim");
     await admin.query(
       "UPDATE scan_jobs SET lease_expires_at = clock_timestamp() + interval '1 hour' WHERE id = $1",
       ["one"],
@@ -189,7 +208,9 @@ describe("PostgreSQL storage and SQL integrity", () => {
     const before = await admin.query("SELECT lease_expires_at FROM scan_jobs WHERE id = $1", [
       "one",
     ]);
-    expect(await repository.renewLease("one", "owner")).toMatchObject({ status: "updated" });
+    expect(await repository.renewLease("one", "owner", claim.origin.originHash)).toMatchObject({
+      status: "updated",
+    });
     expect(
       (await admin.query("SELECT lease_expires_at FROM scan_jobs WHERE id = $1", ["one"])).rows,
     ).toEqual(before.rows);

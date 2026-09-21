@@ -82,7 +82,12 @@ describe("secure HTTP policy, with no network", () => {
       ),
     ]);
     const result = await h.transport.request(input());
-    expect(h.connect).toHaveBeenCalledWith(expect.any(URL), "8.8.8.8", expect.any(AbortSignal));
+    expect(h.connect).toHaveBeenCalledWith(
+      expect.any(URL),
+      "8.8.8.8",
+      expect.any(AbortSignal),
+      expect.objectContaining({ "user-agent": expect.any(String) }),
+    );
     expect(result).toMatchObject({
       requestedUrl: "https://example.com/",
       finalUrl: "https://example.com/",

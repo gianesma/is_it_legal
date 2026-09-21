@@ -27,27 +27,91 @@ export { checkScanDatabaseReadiness } from "./readiness.js";
 /** Serializes scan creation across processes; the migration lock uses a different key. */
 const SCAN_CREATION_LOCK = 1935892851;
 
-export const CLAIM_NEXT_SQL = `
-  WITH candidate AS (
-    SELECT id FROM scan_jobs
-    WHERE status = 'queued' OR (status = 'running' AND lease_expires_at <= clock_timestamp())
-    ORDER BY created_at, id COLLATE "C"
-    FOR UPDATE SKIP LOCKED LIMIT 1
-  )
+/** Origin hash format, shared with the migration CHECK and the quota counters. */
+const ORIGIN_HASH_PATTERN = /^[0-9a-f]{64}$/;
+
+/**
+ * Claim works on a bounded candidate batch (FOR UPDATE SKIP LOCKED), and each candidate's
+ * origin lease is acquired before the job itself; both run in one transaction. A candidate
+ * whose origin is held by another worker or still in cooldown is skipped for the next one,
+ * so a busy head never blocks other origins and no aggressive retry loop exists.
+ */
+const CLAIM_CANDIDATES_SQL = `
+  SELECT id, request FROM scan_jobs
+  WHERE status = 'queued' OR (status = 'running' AND lease_expires_at <= clock_timestamp())
+  ORDER BY created_at, id COLLATE "C"
+  FOR UPDATE SKIP LOCKED LIMIT 32`;
+const ACQUIRE_ORIGIN_SQL = `
+  INSERT INTO scan_origin_leases
+    (origin_hash, owner_token, scan_job_id, acquired_at, expires_at, released_at, next_allowed_at)
+  VALUES ($1, $2, $3, clock_timestamp(), clock_timestamp() + $4::integer * interval '1 millisecond',
+          NULL, clock_timestamp())
+  ON CONFLICT (origin_hash) DO UPDATE
+    SET owner_token = EXCLUDED.owner_token,
+        scan_job_id = EXCLUDED.scan_job_id,
+        acquired_at = clock_timestamp(),
+        expires_at = clock_timestamp() + $4::integer * interval '1 millisecond',
+        released_at = NULL,
+        next_allowed_at = clock_timestamp()
+    WHERE (scan_origin_leases.owner_token IS NULL AND scan_origin_leases.next_allowed_at <= clock_timestamp())
+       OR (scan_origin_leases.owner_token IS NOT NULL AND scan_origin_leases.expires_at <= clock_timestamp())
+  RETURNING expires_at`;
+const CLAIM_JOB_SQL = `
   UPDATE scan_jobs AS job SET status = 'running',
     phase = CASE WHEN job.status = 'queued' THEN 'validating_target' ELSE job.phase END,
     started_at = COALESCE(job.started_at, $1::timestamptz), updated_at = $1::timestamptz,
     attempt = job.attempt + 1, ownership_token = $2,
     lease_expires_at = clock_timestamp() + $3::integer * interval '1 millisecond'
-  FROM candidate WHERE job.id = candidate.id RETURNING job.*`;
+  WHERE job.id = $4
+    AND (job.status = 'queued' OR (job.status = 'running' AND job.lease_expires_at <= clock_timestamp()))
+  RETURNING job.*`;
+const RENEW_ORIGIN_SQL = `
+  UPDATE scan_origin_leases
+  SET expires_at = clock_timestamp() + $3::integer * interval '1 millisecond'
+  WHERE origin_hash = $1 AND owner_token = $2 AND expires_at > clock_timestamp()`;
+const RELEASE_ORIGIN_SQL = `
+  UPDATE scan_origin_leases
+  SET owner_token = NULL, scan_job_id = NULL, expires_at = NULL,
+      released_at = clock_timestamp(),
+      next_allowed_at = clock_timestamp() + $2::integer * interval '1 millisecond'
+  WHERE origin_hash = $1 AND owner_token = $3 AND expires_at > clock_timestamp()`;
+
+/** Conservative bounds only; an invalid origin-lease configuration always fails closed. */
+function parseOriginLeaseOptions(
+  input: unknown,
+  jobLeaseMs: number,
+): { leaseMs: number; cooldownMs: number } {
+  const source = (input ?? {}) as { leaseMs?: unknown; cooldownMs?: unknown };
+  if (source === null || typeof source !== "object" || Array.isArray(source))
+    throw new Error("Invalid origin lease configuration");
+  const leaseMs =
+    source.leaseMs === undefined ? undefined : scanLeaseDurationSchema.parse(source.leaseMs);
+  const cooldownMs = source.cooldownMs === undefined ? 60_000 : source.cooldownMs;
+  if (
+    !Number.isInteger(cooldownMs) ||
+    (cooldownMs as number) < 0 ||
+    (cooldownMs as number) > 86_400_000
+  )
+    throw new Error("Invalid origin lease configuration");
+  return { leaseMs: leaseMs ?? jobLeaseMs, cooldownMs: cooldownMs as number };
+}
+
+function requireOriginHash(originHash: string): void {
+  if (!ORIGIN_HASH_PATTERN.test(originHash)) throw new DatabaseOperationError();
+}
 
 /** Every row passes through this decoder, including RETURNING and report-only reads. */
 export function createPostgresScanRepository(
   pool: Pool,
-  options: { leaseMs?: number; quotas?: ScanQuotaConfig } = {},
+  options: {
+    leaseMs?: number;
+    quotas?: ScanQuotaConfig;
+    originLease?: { leaseMs?: number; cooldownMs?: number };
+  } = {},
 ): ScanRepository {
   const leaseMs = scanLeaseDurationSchema.parse(options.leaseMs);
   const quotas = parseScanQuotaConfig(options.quotas);
+  const originLease = parseOriginLeaseOptions(options.originLease, leaseMs);
   async function read(query: string, ...values: string[]) {
     return inTransaction(pool, async (client) => {
       const result = await client.query<Record<string, unknown>>(query, values);
@@ -109,6 +173,61 @@ export function createPostgresScanRepository(
       return saved.rows[0]
         ? { status: "updated", job: decodeJobRow(saved.rows[0]) }
         : { status: "ownership_lost" };
+    });
+  }
+  /**
+   * Terminal finalization: the terminal state and the origin release (with the cooldown
+   * applied on the PostgreSQL clock) commit in the SAME transaction, and the input is
+   * validated before any statement runs. A stale or expired ownership token cannot release:
+   * the release matches zero rows, nothing is persisted and the caller observes
+   * ownership_lost, leaving the job recoverable. Any post-validation inconsistency rolls
+   * the whole transaction back instead of persisting a partial outcome.
+   */
+  async function finalize(
+    id: string,
+    token: string,
+    originHash: string,
+    input: Mutation,
+    updatedAt: string,
+  ): Promise<JobMutationResult> {
+    requireOriginHash(originHash);
+    const mutation = structuredClone(input);
+    return inTransaction(pool, async (client) => {
+      const record = await owned(client, id, token);
+      if ("status" in record) return record;
+      const result = transition(
+        record.job,
+        mutation,
+        timestamp(managedScanJobSchema.shape.updatedAt.parse(updatedAt)),
+      );
+      if (result.status !== "updated") return result;
+      const released = await client.query(RELEASE_ORIGIN_SQL, [
+        originHash,
+        originLease.cooldownMs,
+        token,
+      ]);
+      if ((released.rowCount ?? 0) === 0) return { status: "ownership_lost" };
+      const job = result.job;
+      const saved = await client.query<Record<string, unknown>>(
+        `UPDATE scan_jobs SET
+        status = $3, phase = $4, updated_at = $5, finished_at = $6, report = $7::jsonb, public_error = $8::jsonb,
+        ownership_token = CASE WHEN $3 = 'running' THEN ownership_token ELSE NULL END,
+        lease_expires_at = CASE WHEN $3 = 'running' THEN lease_expires_at ELSE NULL END
+        WHERE id = $1 AND status = 'running' AND ownership_token = $2 AND lease_expires_at > clock_timestamp()
+        RETURNING *`,
+        [
+          id,
+          token,
+          job.status,
+          job.phase,
+          job.updatedAt,
+          job.finishedAt ?? null,
+          job.report ? JSON.stringify(job.report) : null,
+          job.error ? JSON.stringify(job.error) : null,
+        ],
+      );
+      if (!saved.rows[0]) throw new DatabaseOperationError(); // rolls the release back too
+      return { status: "updated", job: decodeJobRow(saved.rows[0]) };
     });
   }
   return {
@@ -241,21 +360,55 @@ export function createPostgresScanRepository(
       managedScanJobSchema.shape.updatedAt.parse(claimedAt);
       opaqueJobIdSchema.parse(token);
       return inTransaction(pool, async (client) => {
-        const result = await client.query<Record<string, unknown>>(CLAIM_NEXT_SQL, [
-          claimedAt,
-          token,
-          leaseMs,
-        ]);
-        const row = result.rows[0];
-        return row
-          ? { job: decodeJobRow(row), token, leaseExpiresAt: timestamp(row.lease_expires_at) }
-          : null;
+        const candidates = await client.query<{
+          id: string;
+          request: Record<string, unknown>;
+        }>(CLAIM_CANDIDATES_SQL);
+        for (const candidate of candidates.rows) {
+          const request = candidate.request as { url?: unknown } | undefined;
+          if (!request || typeof request.url !== "string") throw new DatabaseOperationError();
+          const originHash = originKeySha256(request.url);
+          const acquired = await client.query<{ expires_at: unknown }>(ACQUIRE_ORIGIN_SQL, [
+            originHash,
+            token,
+            candidate.id,
+            originLease.leaseMs,
+          ]);
+          if ((acquired.rowCount ?? 0) === 0) continue; // origin held or cooling down: next candidate
+          const claimed = await client.query<Record<string, unknown>>(CLAIM_JOB_SQL, [
+            claimedAt,
+            token,
+            leaseMs,
+            candidate.id,
+          ]);
+          const row = claimed.rows[0];
+          if (!row) throw new DatabaseOperationError(); // rolls the origin lease back too
+          const originExpiry = acquired.rows[0]?.expires_at;
+          return {
+            job: decodeJobRow(row),
+            token,
+            leaseExpiresAt: timestamp(row.lease_expires_at),
+            origin: {
+              originHash,
+              leaseExpiresAt: timestamp(originExpiry),
+            },
+          };
+        }
+        return null;
       });
     },
-    async renewLease(id, token) {
+    async renewLease(id, token, originHash) {
+      requireOriginHash(originHash);
       return inTransaction(pool, async (client) => {
         const record = await owned(client, id, token);
         if ("status" in record) return record;
+        // Job and origin leases renew together: losing either ownership aborts the worker.
+        const renewed = await client.query(RENEW_ORIGIN_SQL, [
+          originHash,
+          token,
+          originLease.leaseMs,
+        ]);
+        if ((renewed.rowCount ?? 0) === 0) return { status: "ownership_lost" };
         const result = await client.query<Record<string, unknown>>(
           `UPDATE scan_jobs
           SET lease_expires_at = GREATEST(lease_expires_at, clock_timestamp() + $3::integer * interval '1 millisecond')
@@ -263,19 +416,18 @@ export function createPostgresScanRepository(
           RETURNING *`,
           [id, token, leaseMs],
         );
-        return result.rows[0]
-          ? { status: "updated", job: decodeJobRow(result.rows[0]) }
-          : { status: "ownership_lost" };
+        if (!result.rows[0]) throw new DatabaseOperationError(); // rolls the origin renewal back
+        return { status: "updated", job: decodeJobRow(result.rows[0]) };
       });
     },
     async updatePhase(id, token, phase, updatedAt) {
       return mutate(id, token, { kind: "phase", phase }, updatedAt);
     },
-    async completeJob(id, token, report, updatedAt) {
-      return mutate(id, token, { kind: "complete", report }, updatedAt);
+    async completeJob(id, token, originHash, report, updatedAt) {
+      return finalize(id, token, originHash, { kind: "complete", report }, updatedAt);
     },
-    async failJob(id, token, error, updatedAt) {
-      return mutate(id, token, { kind: "fail", error }, updatedAt);
+    async failJob(id, token, originHash, error, updatedAt) {
+      return finalize(id, token, originHash, { kind: "fail", error }, updatedAt);
     },
     async findReport(id) {
       return (await read("SELECT * FROM scan_jobs WHERE id = $1", id))?.report ?? null;

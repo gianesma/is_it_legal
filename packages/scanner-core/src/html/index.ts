@@ -1,6 +1,20 @@
 /** Node-only static collection; never imported by the web application. */
 export { createStaticHtmlCollector } from "./collector.js";
 export type { HtmlCollectorDependencies } from "./collector.js";
+export {
+  ROBOTS_LIMITS,
+  fetchRobotsPolicy,
+  parseRobotsRules,
+  robotsAllows,
+  userAgentToken,
+} from "./robots.js";
+export type {
+  FetchRobotsDependencies,
+  RobotsBlockReason,
+  RobotsErrorReason,
+  RobotsPolicy,
+  RobotsRule,
+} from "./robots.js";
 export { parseHtmlDocument } from "./parser.js";
 export type { HtmlPageContext, ParsedHtmlPage } from "./parser.js";
 export { DOCUMENT_INDICATORS, candidateFor } from "./policy.js";

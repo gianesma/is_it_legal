@@ -206,8 +206,14 @@ describe("PostgreSQL mutation timestamp boundary", () => {
         operation === "phase"
           ? repository.updatePhase("one", "owner", "finalizing", invalid)
           : operation === "complete"
-            ? repository.completeJob("one", "owner", report(running), invalid)
-            : repository.failJob("one", "owner", publicScanError("timeout", "finalizing"), invalid);
+            ? repository.completeJob("one", "owner", "0".repeat(64), report(running), invalid)
+            : repository.failJob(
+                "one",
+                "owner",
+                "0".repeat(64),
+                publicScanError("timeout", "finalizing"),
+                invalid,
+              );
       await expect(action).rejects.toThrow();
       expect(driver.query.mock.calls.some(([sql]) => sql.startsWith("UPDATE"))).toBe(false);
       expect(driver.query.mock.calls.at(-1)?.[0]).toBe("ROLLBACK");

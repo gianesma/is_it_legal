@@ -22,6 +22,7 @@ describe("HTML runtime boundaries", () => {
       "./contact-form.js",
       "./parser.js",
       "./policy.js",
+      "./robots.js",
       "./evidence-index.js",
     ]);
     for (const name of readdirSync(directory).filter(

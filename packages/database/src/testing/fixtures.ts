@@ -7,11 +7,16 @@ import {
 } from "@site-compliance/shared";
 import type { ManagedScanJob } from "@site-compliance/shared";
 export const time = "2026-09-19T10:00:00.000Z";
-export function job(id = "one", key?: string, clientScopeHash?: string) {
+export function job(
+  id = "one",
+  key?: string,
+  clientScopeHash?: string,
+  url = "https://example.com/",
+) {
   return managedScanJobSchema.parse({
     id,
     ...scanSubmissionSchema.parse({
-      url: "https://example.com/",
+      url,
       operatorCountry: "IT",
       targetMarkets: [{ kind: "country", countryCode: "FR" }],
       idempotencyKey: key,

@@ -26,6 +26,7 @@ if (!env.SCAN_RETENTION_ENABLED) {
       failedDays: env.SCAN_RETENTION_FAILED_DAYS,
       quotaWindowSeconds: env.SCAN_RETENTION_QUOTA_WINDOW_SECONDS,
       quotaMarginSeconds: env.SCAN_RETENTION_QUOTA_MARGIN_SECONDS,
+      originLeaseDays: env.SCAN_RETENTION_ORIGIN_LEASE_DAYS,
       batchSize: env.SCAN_RETENTION_BATCH_SIZE,
       maxBatches: env.SCAN_RETENTION_MAX_BATCHES,
       dryRun: env.SCAN_RETENTION_DRY_RUN,
@@ -37,6 +38,7 @@ if (!env.SCAN_RETENTION_ENABLED) {
         batches: outcome.batches,
         jobCandidates: outcome.jobCandidates,
         counterCandidates: outcome.counterCandidates,
+        originLeaseCandidates: outcome.originLeaseCandidates,
         durationMs: outcome.durationMs,
       }),
     );

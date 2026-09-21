@@ -46,19 +46,32 @@ export async function runWorkerDaemon(deps: WorkerDaemonDependencies): Promise<v
   deps.onShutdown(() => controller.abort());
   const clock = () => new Date().toISOString();
   try {
-    const repository = createPostgresScanRepository(pool, { leaseMs: env.SCAN_LEASE_MS });
+    const repository = createPostgresScanRepository(pool, {
+      leaseMs: env.SCAN_LEASE_MS,
+      originLease: {
+        leaseMs: env.SCAN_ORIGIN_LEASE_MS,
+        cooldownMs: env.SCAN_ORIGIN_COOLDOWN_MS,
+      },
+    });
     deps.health?.setState("ready");
     await runWorkerLoop({
       repository,
       executor:
-        mode === "fixture" ? createOfflineFixtureExecutor(clock) : createScanExecutor(clock),
+        mode === "fixture"
+          ? createOfflineFixtureExecutor(clock)
+          : createScanExecutor(clock, {
+              userAgent: env.SCAN_USER_AGENT,
+              robotsEnabled: env.SCAN_ROBOTS_ENABLED && !env.SCAN_ROBOTS_BYPASS,
+              pacingMinIntervalMs: env.SCAN_PACING_MIN_INTERVAL_MS,
+            }),
       clock,
       claimToken: randomUUID,
       sleep: deps.sleep ?? abortableSleep,
       logger: deps.logger,
       signal: controller.signal,
-      // Renew well before expiry: at least 1 s, at most half the lease.
-      heartbeatMs: Math.max(1000, Math.floor(env.SCAN_LEASE_MS / 2)),
+      // Validated configuration: the heartbeat renews both leases strictly before expiry
+      // (production refuses SCAN_HEARTBEAT_MS >= either lease duration).
+      heartbeatMs: env.SCAN_HEARTBEAT_MS,
     });
   } finally {
     // Shutdown: readiness drops immediately, then claiming stops, the active scan is aborted

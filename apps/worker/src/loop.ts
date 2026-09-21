@@ -111,6 +111,7 @@ async function processClaim(
     await deps.repository.failJob(
       job.id,
       claim.token,
+      claim.origin.originHash,
       sanitizeScanFailure(undefined, "validating_target"),
       deps.clock(),
     );
@@ -132,7 +133,13 @@ async function processClaim(
       if (renewing) continue;
       renewing = true;
       try {
-        const result = await deps.repository.renewLease(job.id, claim.token);
+        // Job and origin leases renew together in one transaction: losing either ownership
+        // aborts the scan immediately, with nothing further persisted.
+        const result = await deps.repository.renewLease(
+          job.id,
+          claim.token,
+          claim.origin.originHash,
+        );
         if (result.status !== "updated") {
           owned = false;
           controller.abort();
@@ -177,7 +184,14 @@ async function processClaim(
     await advance("finalizing");
     const status = deriveScanTerminalStatus(report);
     const finalized = scanReportSchema.parse({ ...report, job: { ...report.job, status } });
-    const result = await deps.repository.completeJob(job.id, claim.token, finalized, deps.clock());
+    // Terminal persistence and origin-lease release (with the cooldown) commit atomically.
+    const result = await deps.repository.completeJob(
+      job.id,
+      claim.token,
+      claim.origin.originHash,
+      finalized,
+      deps.clock(),
+    );
     if (result.status !== "updated") return;
     deps.logger.info("job_terminal", {
       status: status === "failed" ? "failed" : status,
@@ -190,7 +204,13 @@ async function processClaim(
       return;
     }
     const publicError = sanitizeScanFailure(error, phase);
-    const result = await deps.repository.failJob(job.id, claim.token, publicError, deps.clock());
+    const result = await deps.repository.failJob(
+      job.id,
+      claim.token,
+      claim.origin.originHash,
+      publicError,
+      deps.clock(),
+    );
     if (result.status !== "updated") return;
     deps.logger.info("job_terminal", {
       status: "failed",

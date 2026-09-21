@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createStructuredLogger, managedScanJobSchema } from "@site-compliance/shared";
 import type { ManagedScanJob, ObservabilityEntry, ScanRequest } from "@site-compliance/shared";
-import { createMemoryScanRepository } from "@site-compliance/database";
+import { createMemoryScanRepository, originKeySha256 } from "@site-compliance/database";
 import type { ScanReport } from "@site-compliance/shared";
 import { evaluateCollectedEvidence } from "./evaluate.js";
 import { ScanExecutionError } from "@site-compliance/scanner-core/application";
@@ -163,6 +163,8 @@ describe("runWorkerLoop", () => {
       harness.events.some((item) => item.event === "job_terminal" && item.status === "partial"),
     ).toBe(true);
     expect(JSON.stringify(harness.events)).not.toMatch(/https?:\/\/|claim-token|token|job-a/i);
+    // The canonical-origin digest never reaches logs: events carry codes and counts only.
+    expect(JSON.stringify(harness.events)).not.toContain(originKeySha256("https://example.com/"));
   });
 
   it("fails a job with a sanitized public error and no report", async () => {
@@ -204,13 +206,15 @@ describe("runWorkerLoop", () => {
     let renew: ReturnType<typeof vi.spyOn> | undefined;
     const harness = await startLoop(executor, async (repository) => {
       const originalRenew = repository.renewLease.bind(repository);
-      renew = vi.spyOn(repository, "renewLease").mockImplementation(async (id, token) => {
-        activeRenewals++;
-        maxActiveRenewals = Math.max(maxActiveRenewals, activeRenewals);
-        const result = await originalRenew(id, token);
-        activeRenewals--;
-        return result;
-      });
+      renew = vi
+        .spyOn(repository, "renewLease")
+        .mockImplementation(async (id, token, originHash) => {
+          activeRenewals++;
+          maxActiveRenewals = Math.max(maxActiveRenewals, activeRenewals);
+          const result = await originalRenew(id, token, originHash);
+          activeRenewals--;
+          return result;
+        });
       await repository.createJob(queuedJob("job-a"));
     });
     await flush();

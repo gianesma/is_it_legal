@@ -37,4 +37,8 @@ export const MIGRATION_EXPECTATIONS = Object.freeze([
     name: "008_retention_indexes.sql",
     checksum: "539ed51868fbcc829c8b85f542790074e78a9c3501a7fca0b606cbeb319d4fb8",
   },
+  {
+    name: "009_origin_leases.sql",
+    checksum: "69c88ad45c66f35f47ada129e022cd332b2627ad7a4a9715d9ddebe437a060e0",
+  },
 ] as const);

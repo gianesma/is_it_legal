@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { createHash } from "node:crypto";
-import { isPublicIp, parsePublicHttpUrl } from "@site-compliance/shared";
+import { DEFAULT_SCAN_USER_AGENT, isPublicIp, parsePublicHttpUrl } from "@site-compliance/shared";
 import { DEFAULT_SCAN_LIMITS } from "../security.js";
 import type { ScanLimits } from "../security.js";
 import { SecureHttpUrl, SecureTransportError, redactTransportUrl } from "./contracts.js";
@@ -26,12 +26,20 @@ function singleHeader(
   return value;
 }
 
+export interface TransportOptions {
+  /** Identifiable application User-Agent on every request; defaults to the shared product
+   * token that never impersonates a browser. The value is validated by the environment. */
+  userAgent?: string;
+}
+
 /** Internal composition only; the public factory always uses nativeIo. Limits can only be
  * narrowed (see narrowScanLimits): without an explicit value the published defaults apply. */
 export function createTransport(
   io: NetworkIo,
   limits: ScanLimits = DEFAULT_SCAN_LIMITS,
+  options: TransportOptions = {},
 ): SecureHttpTransport {
+  const userAgent = options.userAgent ?? DEFAULT_SCAN_USER_AGENT;
   let deadline: number | undefined;
   let active = 0;
   let pages = 0;
@@ -46,6 +54,24 @@ export function createTransport(
         allowRedirect,
         consumeDocument,
       } = input;
+      // Additive per-request byte cap (e.g. the 500 KiB robots.txt limit), narrowing only:
+      // an absent or invalid value never relaxes the published session budget.
+      const capped = (input as SecureHttpRequest & { maxResponseBytes?: number }).maxResponseBytes;
+      const responseLimit =
+        capped !== undefined &&
+        Number.isInteger(capped) &&
+        capped > 0 &&
+        capped <= limits.maxResponseBytes
+          ? capped
+          : limits.maxResponseBytes;
+      // Additive per-chunk stream hook (robots.txt incremental parsing): when present the
+      // body is not buffered and consumeDocument receives body: null. Purely additive —
+      // absent from the published contract and ignored by every other caller.
+      const streamChunk = (input as SecureHttpRequest & { onChunk?: (chunk: Uint8Array) => void })
+        .onChunk;
+      if (streamChunk !== undefined && typeof streamChunk !== "function")
+        throw new SecureTransportError("network_error");
+      const streamRequest = typeof streamChunk === "function" && method === "GET";
       if (
         (allowRedirect !== undefined && typeof allowRedirect !== "function") ||
         (consumeDocument !== undefined && typeof consumeDocument !== "function")
@@ -111,7 +137,9 @@ export function createTransport(
                 throw new SecureTransportError(hopIndex ? "unsafe_redirect" : "unsafe_dns");
               const selected = addresses[0];
               if (!selected) throw new SecureTransportError("unsafe_dns");
-              const connection = await io.connect(url, selected, signal);
+              const connection = await io.connect(url, selected, signal, {
+                "user-agent": userAgent,
+              });
               let bodyBuffer: Buffer | undefined;
               const abortConnection = () => connection.close();
               signal.addEventListener("abort", abortConnection, { once: true });
@@ -149,7 +177,7 @@ export function createTransport(
                 if (
                   length !== null &&
                   (!Number.isSafeInteger(length) ||
-                    length > limits.maxResponseBytes ||
+                    length > responseLimit ||
                     totalBytes + length > limits.maxTotalResponseBytes)
                 )
                   throw new SecureTransportError("response_too_large");
@@ -162,21 +190,23 @@ export function createTransport(
                     ? documentType(singleHeader(response.headers, "content-type"))
                     : undefined;
                 const hash = consumeDocument && final ? createHash("sha256") : undefined;
-                if (media?.contentType === "text/html" && method === "GET")
-                  bodyBuffer = Buffer.alloc(limits.maxResponseBytes);
+                if (
+                  !streamRequest &&
+                  (media?.contentType === "text/html" || media?.contentType === "text/plain") &&
+                  method === "GET"
+                )
+                  bodyBuffer = Buffer.alloc(responseLimit);
                 // Optional bounded buffer only for a trusted HTML consumer. Check before copying each chunk.
                 for await (const chunk of response.body) {
                   checkAborted(signal);
                   hop.bytesRead += chunk.byteLength;
                   progress.bytesRead += chunk.byteLength;
                   totalBytes += chunk.byteLength;
-                  if (
-                    hop.bytesRead > limits.maxResponseBytes ||
-                    totalBytes > limits.maxTotalResponseBytes
-                  )
+                  if (hop.bytesRead > responseLimit || totalBytes > limits.maxTotalResponseBytes)
                     throw new SecureTransportError("response_too_large");
                   hash?.update(chunk);
                   bodyBuffer?.set(chunk, hop.bytesRead - chunk.byteLength);
+                  if (streamRequest && media?.contentType === "text/plain") streamChunk(chunk);
                 }
                 checkAborted(signal);
                 hop.complete = true;

@@ -18,6 +18,8 @@ import { evidenceData } from "../transport/collector.js";
 import { emptyPageData, makeHtmlEvidence, parseHtmlDocument } from "./parser.js";
 import type { HtmlPageContext, ParsedHtmlPage, DiscoveredPage } from "./parser.js";
 import { navigationExclusion, redactHtmlUrl, sha256, stableCompare } from "./policy.js";
+import { fetchRobotsPolicy, robotsAllows } from "./robots.js";
+import type { RobotsPolicy } from "./robots.js";
 
 export interface HtmlCollectorDependencies {
   clock: () => string;
@@ -25,6 +27,10 @@ export interface HtmlCollectorDependencies {
   transport?: SecureHttpTransport;
   /** Narrowing-only page budget; the default transport session reuses the same limits. */
   limits?: ScanLimits;
+  /** Crawler etiquette: robots.txt evaluated once before the homepage when enabled. */
+  robots?: { enabled: boolean; userAgent: string };
+  /** Per-origin pacing for this session; injected clock/sleep keep it offline-testable. */
+  pacer?: { wait(origin: string, signal: AbortSignal): Promise<void> };
 }
 const limitations = [
   "Static HTML only: no JavaScript, CSS, subresources, cookies or form submissions; no legal assessment.",
@@ -56,10 +62,21 @@ export function createStaticHtmlCollector(
       let queueTruncated = false;
       let partial = false;
       let reason: string | null = null;
+      const robotsEnabled = dependencies.robots?.enabled === true;
+      let robotsPolicy: RobotsPolicy | undefined;
+      let robotsBlockedCandidates = 0;
+      const robotsDisallows = (href: string) =>
+        robotsPolicy?.status === "allowed" &&
+        !robotsAllows(new URL(href).pathname, robotsPolicy.rules);
       const enqueue = (links: DiscoveredPage[]) => {
         for (const link of links) {
           const href = link.url.href;
           if (visited.has(href) || formActions.has(href)) continue;
+          if (robotsEnabled && robotsDisallows(href)) {
+            // Never requested: recorded only as a limitation count, no content retained.
+            robotsBlockedCandidates++;
+            continue;
+          }
           const previous = queue.get(href);
           if (previous !== undefined) {
             queue.set(href, Math.min(previous, link.priority));
@@ -75,6 +92,33 @@ export function createStaticHtmlCollector(
           }
         }
       };
+      if (robotsEnabled && dependencies.robots) {
+        // One fetch per origin, before the homepage, on the same secure session: the request,
+        // its bytes and its time consume the scan budgets like any other request.
+        const robotsOrigin = new URL(first).origin;
+        if (dependencies.pacer) await dependencies.pacer.wait(robotsOrigin, signal);
+        robotsPolicy = await fetchRobotsPolicy({
+          transport,
+          origin: robotsOrigin,
+          userAgent: dependencies.robots.userAgent,
+          signal,
+        });
+        if (robotsPolicy.status === "error") {
+          partial = true;
+          reason = robotsPolicy.reason;
+        } else if (robotsPolicy.status === "blocked") {
+          partial = true;
+          reason = robotsPolicy.reason;
+        } else if (robotsDisallows(first)) {
+          // The homepage itself is forbidden: never requested.
+          partial = true;
+          reason = "robots_disallowed";
+        }
+        if (partial) {
+          // Fail closed before any page request: nothing else is fetched in this scan.
+          queue.clear();
+        }
+      }
       while (queue.size && attempted < pageLimit) {
         if (signal.aborted) {
           partial = true;
@@ -87,6 +131,10 @@ export function createStaticHtmlCollector(
         queue.delete(requestedUrl);
         if (visited.has(requestedUrl)) continue;
         visited.add(requestedUrl);
+        if (robotsEnabled && robotsDisallows(requestedUrl)) {
+          robotsBlockedCandidates++;
+          continue;
+        }
         const context: HtmlPageContext = {
           scanJobId: job.id,
           pageId: `${prefix}:p${attempted}`,
@@ -111,6 +159,7 @@ export function createStaticHtmlCollector(
         let finalHref: string | undefined;
         const allowedOrigin = scanOrigin;
         const transportId = `${context.pageId}:transport`;
+        if (dependencies.pacer) await dependencies.pacer.wait(new URL(requestedUrl).origin, signal);
         try {
           response = await transport.request({
             url: SecureHttpUrl.parse(requestedUrl),
@@ -238,6 +287,19 @@ export function createStaticHtmlCollector(
         limitations: [
           ...limitations,
           ...(reason ? [`Static collection limitation: ${reason}.`] : []),
+          ...(robotsEnabled
+            ? [
+                "robots.txt evaluated before the homepage with the implemented RFC 9309 subset only; robots.txt is neither authentication nor proof of authorization.",
+                ...(robotsBlockedCandidates > 0
+                  ? [`robots_blocked_candidates: ${robotsBlockedCandidates}`]
+                  : []),
+                ...(reason?.startsWith("robots_")
+                  ? [
+                      "Robots.txt o la risposta HTTP del sito hanno impedito la raccolta: nessun contenuto è stato letto, non è espresso alcun giudizio sul sito e non è stato eseguito alcun nuovo tentativo automatico. Verificare manualmente.",
+                    ]
+                  : []),
+              ]
+            : []),
         ],
       };
     },

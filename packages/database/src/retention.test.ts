@@ -7,6 +7,7 @@ const base: ScanRetentionConfig = {
   failedDays: 7,
   quotaWindowSeconds: 3600,
   quotaMarginSeconds: 3600,
+  originLeaseDays: 30,
   batchSize: 100,
   maxBatches: 10,
   dryRun: false,
@@ -23,6 +24,8 @@ describe("retention configuration validation", () => {
       { ...base, failedDays: 1.5 },
       { ...base, quotaWindowSeconds: 59 },
       { ...base, quotaMarginSeconds: 86401 },
+      { ...base, originLeaseDays: 0 },
+      { ...base, originLeaseDays: 3651 },
       { ...base, batchSize: 0 },
       { ...base, maxBatches: 101 },
     ])

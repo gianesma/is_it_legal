@@ -144,6 +144,85 @@ Nessuna opzione pubblica allowPrivateNetwork, skipSsrfChecks o modalità di test
 Prima dell'uso in produzione serviranno verifiche in un ambiente isolato della
 configurazione effettiva di rete e TLS: i test simulati non provano il firewall.
 
+## Buona condotta del crawler
+
+Lo scanner si identifica con un User-Agent applicativo stabile e validato su
+ogni richiesta: il default è il token di prodotto, mai un browser comune; in
+produzione l'ambiente deve dichiarare nome prodotto e URL HTTPS di
+contatto/informazioni (nessuna email personale) e i token browser-like sono
+rifiutati. Con `SCAN_ROBOTS_ENABLED=true` il collector valuta `/robots.txt` una
+sola volta per origine prima della homepage, sulla stessa sessione di trasporto
+sicura: richiesta, byte e tempo consumano i budget della scansione, i redirect
+sono soggetti alle normali verifiche SSRF/allowlist e contenuto, direttive,
+hash e URL non vengono conservati. La semantica di matching è quella completa
+della RFC 9309, sviluppata sulla RFC senza consultazione runtime: il pattern
+corrisponde al primo ottetto del path URI (§2.2.2), `*` in qualsiasi posizione
+e di qualunque lunghezza, slash compresa (§5.1), `$` come ancoraggio dell'intero
+pattern alla fine del path, direttive case-insensitive con valori case-sensitive,
+gruppi multipli uniti, `#` non percent-encoded che avvia un commento ovunque
+nella riga (ABNF `EOL = *WS [comment] NL`, senza spazio precedente richiesto)
+con `%23` che resta ottetto letterale, Disallow vuota senza effetto,
+normalizzazione percent-encoding della RFC (ottetti ASCII non riservati
+decodificati su entrambi i lati, riservati mai decodificati, ottetti non-ASCII
+percent-codificati su entrambi i lati prima del confronto, §2.2.1), regola più
+specifica (maggior numero di ottetti dello span corrispondente) con parità a
+favore di Allow; le direttive non di matching (Sitemap, Crawl-delay, ...)
+restano ignorate come consente la RFC. Il matcher è un programma dinamico
+rolling completo — KMP per segmento, nessuna scelta greedy, nessun backtracking,
+nessuna regex/superficie ReDoS — con costo deterministico O(segmenti × (path +
+pattern)) per regola e verifica differenziale esaustiva contro un oracle di
+riferimento su alfabeti piccoli. Fail closed: UTF-8 invalido (anche spezzato tra
+chunk), pattern non interpretabile, percent-encoding malformato, righe, regole,
+pattern o complessità oltre limite bloccano la scansione con un codice tecnico
+sanitizzato. Streaming: limite di parsing 500 KiB esatti (512000 byte, minimo
+RFC §2.5), `Content-Length` oltre il limite rifiutato prima di leggere il body,
+body chunked interrotto al primo chunk oltre soglia, parsing incrementale per
+riga con decoder UTF-8 fatal (il body non è mai conservato intero, solo la riga
+corrente; fallback delimitato sullo stesso limite per trasporti senza hook
+additivo) e byte realmente letti conteggiati nel budget di sessione
+(connessione chiusa e mai riusata). Limiti implementativi aggiuntivi, senza
+pretesa di conformità completa per file che li superano: riga direttiva ≤ 4096
+byte post-commento, ≤ 1024 regole, pattern ≤ 1024 byte, ≤ 32 segmenti `*`,
+path candidato ≤ 4096 byte, budget di matching a priori 8 M operazioni — ogni
+superamento è fail-closed, mai interpretazione permissiva. 404/410 consentono la scansione, 401/403/429 la bloccano senza
+retry, 5xx/timeout/TLS/DNS/file malformato o oltre limite falliscono chiusi con
+un codice tecnico sanitizzato; una pagina vietata non viene mai richiesta e
+robots.txt non è autenticazione né prova di autorizzazione. Pacing per origine
+con intervallo minimo validato e clock/sleep iniettati e cancellabili;
+concorrenza 1 per scansione. Le risposte all'utente restano prudenti: nessun dettaglio
+infrastrutturale, nessun verdetto legale e nessuna penalizzazione del sito.
+
+## Coordinamento distribuito per origine
+
+Impedire scansioni contemporanee dello stesso sito e applicare un cooldown
+globale tra scansioni della stessa origine: l'identità è lo SHA-256
+dell'origine canonica, calcolato con le utility URL esistenti
+(`originKeySha256`) prima di ogni persistenza — mai origine, hostname o URL
+aggiuntivi, hash immutabile e mai esposto in API, log o report; il replay
+idempotente conserva la stessa origine. La migrazione forward-only 009 crea
+`scan_origin_leases` (owner token, scadenza, `next_allowed_at`); le righe
+storiche pre-009 non hanno lease e sono trattate come origine assente al
+claim: la transizione è prudente e serializzata senza bloccare evoluzioni
+future. Claim del job e acquisizione della origin lease avvengono nella stessa
+transazione: un solo owner attivo per origine tra worker, processi e pool; se
+la prima origine in coda è occupata il worker passa al job successivo di
+un'altra origine (batch limitato, nessuno starvation né loop aggressivo) e
+origini diverse procedono in parallelo. Il rinnovo heartbeat aggiorna job e
+origin lease atomicamente; la perdita di una delle due ownership interrompe
+immediatamente l'esecuzione senza persistere nulla. La finalizzazione
+terminale e il rilascio della origin lease (con cooldown applicato sul clock
+PostgreSQL) sono una sola transazione; dopo un crash la lease è recuperabile
+solo alla scadenza, un token stale non può rinnovare, rilasciare o
+finalizzare, e lo shutdown con un job running conserva la lease fino alla
+scadenza. Nessun advisory lock è mantenuto su connessioni dedicate durante la
+scansione. In produzione la scansione di rete richiede il repository
+PostgreSQL (mai fallback memory) e un heartbeat strettamente inferiore a
+entrambe le durate di lease; la retention elimina solo origin lease
+rilasciate e molto oltre il cooldown, mai lease attive o necessarie al
+cooldown; i log portano soltanto eventi, codici e conteggi, mai l'origin
+hash. L'adapter memory replica lo stesso comportamento osservabile con clock
+iniettato, solo per test/sviluppo.
+
 ## Health check, readiness e osservabilità
 
 `GET /api/health/live` (web) risponde senza toccare database o configurazione;

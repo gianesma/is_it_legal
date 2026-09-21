@@ -16,5 +16,11 @@ export interface PinnedConnection {
 
 export interface NetworkIo {
   resolve(hostname: string, signal: AbortSignal): Promise<readonly string[]>;
-  connect(url: URL, selectedAddress: string, signal: AbortSignal): Promise<PinnedConnection>;
+  connect(
+    url: URL,
+    selectedAddress: string,
+    signal: AbortSignal,
+    /** Fixed request headers (e.g. the identifiable User-Agent); never caller-controlled. */
+    headers?: Readonly<Record<string, string>>,
+  ): Promise<PinnedConnection>;
 }

@@ -148,6 +148,7 @@ export function quotaContract(name: string, setup: () => Promise<QuotaHarnessFac
         await repository.failJob(
           claim.job.id,
           "quota-owner",
+          claim.origin.originHash,
           publicScanError("timeout", "validating_target"),
           time,
         ),
