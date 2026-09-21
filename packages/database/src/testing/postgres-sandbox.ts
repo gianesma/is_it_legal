@@ -40,6 +40,7 @@ export function createPostgresTestSandbox(input: unknown) {
       await verify();
       await pool.query(`DROP TABLE IF EXISTS ${schema}.scan_jobs`);
       await pool.query(`DROP FUNCTION IF EXISTS ${schema}.enforce_scan_job_transition()`);
+      await pool.query(`DROP TABLE IF EXISTS ${schema}.scan_quota_counters`);
       await pool.query(`DROP TABLE IF EXISTS ${schema}.schema_migrations`);
     },
     async close() {

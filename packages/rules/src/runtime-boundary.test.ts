@@ -7,6 +7,7 @@ import { technicalCatalog, ENGINE_VERSION, JURISDICTION_REGISTRY_VERSION } from 
 import { DOCUMENT_CATALOG_VERSION } from "./documents.js";
 import { CONSENT_CATALOG_VERSION } from "./consent.js";
 import { BUSINESS_CATALOG_VERSION } from "./business.js";
+import { CONTACT_FORM_CATALOG_VERSION } from "./contact-form.js";
 
 const root = new URL("../../../", import.meta.url);
 const runtimeFiles = readdirSync(new URL("packages/rules/src/", root)).filter(
@@ -118,6 +119,47 @@ describe("runtime and publication boundaries", () => {
         hash.update(`${file}\n`);
         hash.update(readFileSync(new URL(file, root), "utf8").replaceAll("\r\n", "\n"));
         if (mutate && file === "packages/rules/src/business-evaluation.ts")
+          hash.update("changed semantics");
+      }
+      return hash.digest("hex");
+    };
+    expect(digest(false), "Published semantics changed: create a new reviewed version").toBe(
+      publication.sha256,
+    );
+    expect(digest(true)).not.toBe(publication.sha256);
+  });
+  it("locks the additive contact-form publication and detects a silent source mutation", () => {
+    const publication: {
+      catalogVersion: string;
+      engineVersion: string;
+      registryVersion: string;
+      sha256: string;
+      files: string[];
+    } = JSON.parse(readFileSync(new URL("packages/rules/publications/1.4.0.json", root), "utf8"));
+    expect(publication.catalogVersion).toBe(CONTACT_FORM_CATALOG_VERSION);
+    expect(publication.engineVersion).toBe(ENGINE_VERSION);
+    expect(publication.registryVersion).toBe(JURISDICTION_REGISTRY_VERSION);
+    // The 1.4.0 lock covers only the new semantic surface: every earlier publication keeps
+    // holding its own files, and none of their bytes or hashes changed.
+    expect(publication.files).toEqual([
+      "packages/shared/src/contact-form-evidence.ts",
+      "packages/rules/src/contact-form.ts",
+      "packages/rules/src/contact-form-evaluation.ts",
+      "packages/scanner-core/src/contact-form/index.ts",
+      "packages/scanner-core/src/contact-form/evaluate.ts",
+    ]);
+    for (const version of ["1.1.0", "1.2.0", "1.3.0"] as const) {
+      const previous: { files: string[] } = JSON.parse(
+        readFileSync(new URL(`packages/rules/publications/${version}.json`, root), "utf8"),
+      );
+      expect(publication.files).not.toEqual(expect.arrayContaining(previous.files));
+    }
+    const digest = (mutate: boolean) => {
+      const hash = createHash("sha256");
+      for (const file of publication.files) {
+        hash.update(`${file}\n`);
+        hash.update(readFileSync(new URL(file, root), "utf8").replaceAll("\r\n", "\n"));
+        if (mutate && file === "packages/rules/src/contact-form-evaluation.ts")
           hash.update("changed semantics");
       }
       return hash.digest("hex");

@@ -329,6 +329,20 @@ violazione, e restano osservazioni che non sostituiscono storage, finalità e
 comportamento runtime, che questa raccolta non misura. Nessun hash delle
 pubblicazioni 1.0.0/1.1.0 è stato aggiornato.
 
+Le osservazioni statiche dei moduli di contatto vivono in un ulteriore flusso additivo,
+`html-contact-form@1.0.0`, che i cataloghi 1.0.0–1.3.0 continuano a ignorare: il replay
+esplicito produce gli stessi risultati storici con o senza le nuove evidenze. Solo il
+catalogo 1.4.0 le legge. La
+classificazione (contatto, supporto, escluso con motivo apparente) e le finalità delle
+checkbox sono finalità apparenti dedotte da vocabolari chiusi, mai verdetti; `checked`
+nel markup è un solo segnale statico e non prova alcuna scelta dell'utente; una label,
+una checkbox o un link vicino non provano un consenso valido e non se ne deduce alcun
+consenso. Le associazioni label/aria e il metodo dichiarato restano indizi tecnici,
+senza giudizio sull'accessibilità o sulla correttezza del modulo. La copertura del
+flusso resta dichiarata: `not_observed` significa soltanto "non trovato nelle pagine
+raccolte" e una raccolta incompleta non prova l'assenza reale di un modulo. Nessuna
+finalità è accorpata o interpretata oltre quanto il testo chiuso riconosce.
+
 ### Pubblicazioni e replay
 
 Il manifest 1.0.0 e il suo SHA-256 restano immutati. L'unico suo sorgente esteso,
@@ -365,10 +379,9 @@ società dell'informazione (recepimento nazionale variabile: revisione legale
 necessaria) e Electronic Commerce (EC Directive) Regulations 2002, regulation 6,
 per GB — e nessun obbligo uniforme è formulato: la sede UE/GB può rendere
 pertinente la baseline, il solo mercato destinatario o worldwide produce revisione
-manuale, e nessun campo è dichiarato sempre obbligatorio. 1.3.0 è il default
-risolto per le nuove richieste senza versione esplicita, salvato nel job prima del
-fingerprint; la migrazione forward-only 005 ammette la versione senza modificare
-001–004. Le quattro regole UE27/GB
+manuale, e nessun campo è dichiarato sempre obbligatorio. 1.3.0 resta disponibile
+come replay esplicito; la migrazione forward-only 005 resta in vigore e non è
+modificata. Le quattro regole UE27/GB
 distinte (reperibilità tecnica della Cookie Policy, revisione manuale dell'interfaccia
 di consenso statica) riusano la categoria `documentary_baseline` perché lo schema del
 catalogo (bloccato) limita le categorie disponibili e le fonti sono norma e guida
@@ -385,6 +398,40 @@ errore di raccolta → errore tecnico; banner con scelte → sempre revisione ma
 solo accetta → revisione manuale con avviso di assenza di alternativa; hint CMP senza
 interfaccia → revisione manuale; nessun banner/CMP → nessuna deduzione di violazione
 né di assenza di cookie non essenziali. Nessun esito dipende dall'ordine delle evidenze.
+
+`publications/1.4.0.json` pubblica il catalogo additivo contact-form e vincola per
+SHA-256 soltanto la nuova superficie semantica: `shared/contact-form-evidence.ts`,
+`rules/contact-form.ts`, `rules/contact-form-evaluation.ts`,
+`scanner-core/contact-form/index.ts` e `scanner-core/contact-form/evaluate.ts`.
+Cinque regole: quattro UE27/GB distinte (reperibilità dell'informativa privacy presso
+un modulo contact/support; revisione statica di eventuali scelte marketing) più una
+sola baseline tecnica non geografica sulla configurazione di invio, condivisa dai due
+mercati senza duplicazioni. Sono valutati solo i moduli classificati contact o
+support: i moduli esclusi o ambigui non diventano moduli di contatto automaticamente.
+Un riferimento privacy nel modulo o nella stessa pagina è un riscontro tecnico con
+contenuto e adeguatezza non verificati; osservato altrove, revisione manuale; nessun
+riferimento con raccolta completa, possibile problema prudente; raccolta incompleta o
+troncata, evidenze insufficienti; errore, errore tecnico. Una checkbox di presa
+visione della privacy non è un consenso e non è richiesto alcun consenso per il
+semplice invio di una richiesta: la base giuridica non è determinabile staticamente.
+Una scelta marketing separata e non preselezionata è sempre revisione manuale, mai
+prova di consenso valido; `checked`, required o apparentemente accorpata a
+privacy/termini è un possibile problema prudente; una checkbox ambigua è revisione
+manuale; l'assenza di una checkbox marketing non prova l'assenza di marketing. GET
+con categorie di campi personali è un rilievo tecnico prudente; action esterna o file
+upload è revisione manuale; POST e same-origin non provano sicurezza e CAPTCHA non
+prova conformità. Le fonti sono soltanto testi ufficiali verificabili — GDPR art. 12,
+13, 4(11), 6 e 7; ePrivacy 2002/58 art. 13 solo per il marketing elettronico; EDPB
+05/2020 per UE27; ICO Right to be informed e PECR 2003 reg. 22 per GB; RFC 9110
+§9.2.1/9.3.1 per la baseline tecnica — con norma, guida e interpretazione tecnica
+separate; le guide sono dichiarate documenti viventi con data di revisione e nessuna
+fonte è consultata a runtime. 1.4.0 è il default risolto per le nuove richieste senza
+versione esplicita, salvato nel job prima del fingerprint; la migrazione forward-only
+006 ammette la versione senza modificare 001–005. Il dispatcher del worker rimane
+esplicito e una versione sconosciuta fallisce senza fallback. Lo schema dei report
+storici resta invariato e l'ingresso additivo `scanner-core/contact-form` assembla il
+report 1.4.0 con lo stesso schema report 1.1.0. Nessun esito dipende dall'ordine
+delle evidenze.
 
 ### Corpus offline documentale
 

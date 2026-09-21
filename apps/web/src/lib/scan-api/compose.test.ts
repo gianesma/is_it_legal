@@ -9,6 +9,7 @@ import {
   createRealScanApiEntry,
   createScanApiGate,
   createSharedScanApiComposition,
+  scanQuotaConfigFromEnv,
 } from "./compose";
 import type { ScanApiPoolEntry } from "./compose";
 
@@ -139,6 +140,50 @@ describe("createScanApiGate", () => {
   it("does not open PostgreSQL at import or gate creation time", () => {
     createScanApiGate({ env: () => ({}) });
     expect(postgresPoolMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("scanQuotaConfigFromEnv", () => {
+  it("maps validated environment values into enabled quotas and honors the bypass", () => {
+    expect(
+      scanQuotaConfigFromEnv({
+        SCAN_RATE_LIMIT_ENABLED: "true",
+        SCAN_RATE_LIMIT_WINDOW_SECONDS: "600",
+        SCAN_RATE_LIMIT_CLIENT_PER_WINDOW: "7",
+        SCAN_RATE_LIMIT_ORIGIN_PER_WINDOW: "30",
+        SCAN_RATE_LIMIT_GLOBAL_ACTIVE: "40",
+        SCAN_RATE_LIMIT_RETRY_AFTER_SECONDS: "45",
+      }),
+    ).toEqual({
+      enabled: true,
+      limits: {
+        windowSeconds: 600,
+        clientPerWindow: 7,
+        originPerWindow: 30,
+        globalActiveLimit: 40,
+        retryAfterSeconds: 45,
+      },
+    });
+    expect(scanQuotaConfigFromEnv({ SCAN_RATE_LIMIT_ENABLED: "false" })).toEqual({
+      enabled: false,
+      limits: {
+        windowSeconds: 3600,
+        clientPerWindow: 5,
+        originPerWindow: 20,
+        globalActiveLimit: 100,
+        retryAfterSeconds: 60,
+      },
+    });
+    expect(
+      scanQuotaConfigFromEnv({ SCAN_RATE_LIMIT_ENABLED: "true", SCAN_RATE_LIMIT_BYPASS: "true" })
+        .enabled,
+    ).toBe(false);
+    expect(() =>
+      scanQuotaConfigFromEnv({
+        SCAN_RATE_LIMIT_ENABLED: "true",
+        SCAN_RATE_LIMIT_WINDOW_SECONDS: "59",
+      }),
+    ).toThrow();
   });
 });
 

@@ -383,6 +383,103 @@ describe("summarizeScanResource", () => {
     expect(row?.requiresHumanReview).toBe(true);
     expect(view?.counts.no_concern_observed).toBe(1);
   });
+  it("never presents a contact-form finding based on checkbox, link or POST as an all-clear", () => {
+    const contactRule = complianceRuleSchema.parse({
+      id: "contact-form.eu.privacy-findability",
+      version: "1.0.0",
+      title: "Reperibilità dell'informativa privacy presso un modulo contact/support",
+      jurisdiction: { code: "EU", kind: "supranational", name: "Unione europea (UE27)" },
+      normativeSources: [
+        {
+          kind: "regulation",
+          title: "Regolamento (UE) 2016/679",
+          url: "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
+          reference: "Articoli 12 e 13.",
+          retrievedAt: time,
+          reviewedOn: "2026-09-21",
+        },
+      ],
+      validFrom: "2026-09-21",
+      checkMode: "automatic",
+      requiredEvidenceKinds: ["form"],
+      applicabilityNotes: "La sede UE/GB può rendere pertinente la baseline.",
+      limitations: "Solo markup statico raccolto.",
+      suggestedCorrection: "Verificare manualmente la reperibilità dell'informativa.",
+    });
+    const contactEvaluation = ruleEvaluationSchema.parse({
+      id: "eval-contact",
+      scanJobId: "scan-1",
+      ruleId: contactRule.id,
+      ruleVersion: "1.0.0",
+      jurisdiction: contactRule.jurisdiction,
+      evaluatedAt: time,
+      method: "automatic",
+      outcome: "no_concern_observed",
+      evidenceIds: ["ev-1"],
+      risk: "none_detected",
+      confidence: "medium",
+      rationale: "Riferimento privacy osservato dentro il modulo.",
+      requiresHumanReview: true,
+    });
+    const contactReport = scanReportSchema.parse({
+      ...report,
+      rules: [rule, contactRule],
+      evaluations: [evaluation, contactEvaluation],
+      evaluationRun: {
+        catalogVersion: "1.4.0",
+        engineVersion: "1.0.0",
+        jurisdictionRegistryVersion: "1.0.0",
+        evaluatedAt: time,
+        applicability: [
+          {
+            ruleId: rule.id,
+            ruleVersion: rule.version,
+            status: "applicable" as const,
+            reason: "operator" as const,
+            rationale: "Sede legale nell'Unione europea.",
+          },
+          {
+            ruleId: contactRule.id,
+            ruleVersion: "1.0.0",
+            status: "applicable" as const,
+            reason: "operator" as const,
+            rationale: "Sede legale nell'Unione europea.",
+          },
+        ],
+        consideredRules: [`${rule.id}@${rule.version}`, `${contactRule.id}@${contactRule.version}`],
+        appliedRules: [`${rule.id}@${rule.version}`, `${contactRule.id}@${contactRule.version}`],
+        notApplicableRules: [],
+        undeterminedRules: [],
+        evidenceIds: ["ev-1"],
+        coverageWarnings: [],
+        summary: summarizeEvaluations([evaluation, contactEvaluation], []),
+      },
+    });
+    const contactResource = scanResourceV1Schema.parse({
+      apiVersion: "v1",
+      id: "scan-1",
+      url: "https://example.com/",
+      operatorCountry: "IT",
+      targetMarkets: [{ kind: "country", countryCode: "GB" }],
+      catalogVersion: "1.4.0",
+      status: "completed",
+      phase: "completed",
+      attempt: 1,
+      createdAt: time,
+      updatedAt: time,
+      report: contactReport,
+    });
+    const view = summarizeScanResource(contactResource);
+    const row = view?.rules.find((item) => item.title.includes("modulo contact/support"));
+    expect(row).toBeDefined();
+    expect(row?.outcome).toBe("Nessun rilievo osservato staticamente");
+    expect(row?.outcome).not.toBe(OUTCOME_LABELS.no_concern_observed);
+    expect(row?.suggestions.join(" ")).toContain("nessun invio è stato eseguito");
+    expect(row?.suggestions.join(" ")).toContain("non provano consenso valido");
+    expect(row?.requiresHumanReview).toBe(true);
+    // The catalog outcome itself is untouched: only the presentation is prudent.
+    expect(view?.counts.no_concern_observed).toBe(1);
+  });
   it("projects a completed resource into a prudent summary", () => {
     const view = summarizeScanResource(completedResource);
     expect(view).not.toBeNull();

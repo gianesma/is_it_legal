@@ -144,6 +144,84 @@ Nessuna opzione pubblica allowPrivateNetwork, skipSsrfChecks o modalità di test
 Prima dell'uso in produzione serviranno verifiche in un ambiente isolato della
 configurazione effettiva di rete e TLS: i test simulati non provano il firewall.
 
+## Rate limiting della creazione scansioni
+
+Con `SCAN_API_ENABLED=true` in produzione il rate limiting deve essere attivo
+(`SCAN_RATE_LIMIT_ENABLED=true`), altrimenti l'avvio fallisce: mai un fallback
+permissivo. Tre quote atomiche nel repository: per client anonimo
+(`clientScopeHash`, già solo SHA-256), per origine canonica (solo SHA-256
+persistito, mai l'URL) e limite globale dei job `queued|running`; nessun
+indirizzo IP è raccolto o persistito. Il bypass `SCAN_RATE_LIMIT_BYPASS` esiste
+soltanto per locale/test ed è rifiutato in produzione. Quota superata → 429
+RFC 7807 con codice stabile, messaggio generico, `Retry-After` intero e
+`Cache-Control: no-store`, senza rivelare quale quota: URL, hash, cookie e
+contatori interni non compaiono mai in risposte o log. Cancellare il cookie
+aggira soltanto la quota client; quota per origine e limite globale restano
+attivi. Limiti validati e conservativi, documentati in `apps/web/.env.example`.
+
+## Retention e cancellazione
+
+Il comando di retention (`pnpm --filter @site-compliance/database retention`) è
+un'operazione di manutenzione con opt-in esplicito e dry-run a soli conteggi:
+elimina definitivamente job terminali scaduti (completed|partial 30 giorni,
+failed 7) e contatori quota oltre finestra più margine, mai job
+`queued|running`, migration history o metadati. La cancellazione è hard delete:
+report e record di idempotenza non sono recuperabili e le letture restituiscono
+404; nessuna archiviazione o legal hold. Batch `FOR UPDATE SKIP LOCKED` con
+ricontrollo di stato e cutoff sul clock PostgreSQL nella stessa transazione;
+log limitati a conteggi/durata/codici, mai job ID, URL, hash, cookie o report.
+In produzione la retention è un requisito operativo da schedulare
+esternamente: nessun processo periodico parte automaticamente dal codice.
+
+## Scansione one-shot controllata
+
+Il comando locale `pnpm --filter @site-compliance/worker one-shot` (voce `one-shot`,
+separata dal daemon) esegue al massimo una scansione reale e termina: non avvia server,
+non abilita `SCAN_API_ENABLED` e non tocca il daemon. È disabilitato per default e
+rifiutato in produzione (`NODE_ENV=production`), anche con gli opt-in attivi. Richiede
+`SCAN_ONE_SHOT=true` e `SCAN_NETWORK_ENABLED=true`; `SCAN_ONE_SHOT_DRY_RUN=true`
+verifica configurazione, allowlist e budget senza alcuna connessione, pool o
+repository. Nessun retry automatico e concorrenza 1.
+
+URL, sede legale e mercati di destinazione sono **dichiarazioni esplicite dell'utente**:
+tutte e tre obbligatorie, nessuna con un valore predefinito. La sede non è dedotta
+dall'host o dal dominio e i mercati non ricadono sulla sede: nessun contenuto raccolto,
+nessun registro esterno e nessuna ricerca accessoria li completa. I codici passano dagli
+stessi schemi del POST API: due lettere ISO 3166-1 per la sede e, per i mercati, un
+elenco separato da virgole di codici paese oppure il solo token `worldwide`, che conserva
+esattamente la semantica condivisa (tutti gli ambiti supportati, nessun obbligo mondiale)
+e non è combinabile con altri mercati. Una sede o un elenco di mercati mancante, vuoto o
+non valido — inclusa la combinazione di `worldwide` con un paese — fallisce prima di
+leggere il file dell'allowlist e di qualunque DNS, pool o connessione. La submission
+validata e risolta è quella persistita e usata per applicabilità, fingerprint di
+idempotenza e report: nessuna seconda risoluzione e nessun completamento. Sede e mercati
+restano dichiarazioni dell'utente, mai verifiche del sistema: non dedurne la legge
+applicabile e non eseguire ricerche accessorie per "correggerli" — un valore mancante è un
+errore di configurazione da far dichiarare, non da indovinare. Il dry-run valida l'intera
+submission (URL, sede, mercati, catalogo, allowlist, budget) senza rete, pool o repository
+e riporta soltanto i codici dichiarati e un hostname redatto all'ultima etichetta
+(`***.com`), mai l'host o l'URL completi.
+
+La destinazione deve essere HTTPS senza credenziali, senza query, e con hostname
+presente in un'allowlist esatta configurata in un file JSON separato
+(`SCAN_ONE_SHOT_ALLOWLIST`, mai committato; esempio in
+`one-shot-allowlist.example.json`): nessun wildcard, nessun sotto-dominio implicito.
+Ogni redirect deve restare nell'allowlist ed è rivalidato dal wrapper prima della
+connessione, sopra la policy di redirect del collector e indipendentemente da essa;
+tutte le protezioni SSRF del trasporto restano obbligatorie (DNS A/AAAA completo,
+IP pubblico, pinning socket, peer check, Host/SNI e TLS).
+
+I limiti one-shot sono solo restringenti rispetto ai default pubblicati
+(`narrowScanLimits` rifiuta ogni valore superiore o sconosciuto): 3 pagine,
+10 richieste, 1 MiB per risposta, 3 MiB totali, timeout di sessione 30 s (più un
+abort a muro sullo stesso budget), concorrenza 1. Nessun file pubblicato è stato
+modificato e il trasporto non è duplicato né indebolito. Niente sottorisorse,
+JavaScript, invio di form, query, login o autenticazione: la raccolta passa dal
+collector HTML esistente e il report è valutato e persistito con il normale
+catalogo 1.4.0. I log contengono solo job ID, fase, conteggi e codici sanitizzati:
+mai URL completi, HTML, header, cookie, IP, credenziali o evidenze grezze. Il pool
+viene chiuso esattamente una volta anche in caso di errore e il processo termina.
+
 ## Collector HTML: buffer, navigazione e minimizzazione
 
 `/html` è Node-only, vietato dal lint al web. Nessun fetch, resolver/socket proprio,

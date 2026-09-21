@@ -4,6 +4,7 @@ import type { ObservedEvidence, ScanJob } from "@site-compliance/shared";
 import { evaluateScanEvidence } from "../index.js";
 import { evaluateConsentScanEvidence } from "../consent/index.js";
 import { evaluateBusinessScanEvidence } from "../business/index.js";
+import { evaluateContactFormScanEvidence } from "../contact-form/index.js";
 import { createScanApplication, ScanExecutionError, sanitizeScanFailure } from "./index.js";
 import type { ScanExecutor } from "./index.js";
 import { SecureTransportError } from "../transport/contracts.js";
@@ -35,6 +36,7 @@ const executor: ScanExecutor = {
       evidence: [],
       evaluatedAt: time,
     };
+    if (context.catalogVersion === "1.4.0") return evaluateContactFormScanEvidence(base);
     if (context.catalogVersion === "1.3.0") return evaluateBusinessScanEvidence(base);
     return context.catalogVersion === "1.2.0"
       ? evaluateConsentScanEvidence(base)
@@ -188,7 +190,7 @@ describe("asynchronous scan application", () => {
           attempt: 0,
           phase: "waiting",
           status: "queued",
-          catalogVersion: "1.3.0",
+          catalogVersion: "1.4.0",
         },
       },
     });
@@ -217,7 +219,7 @@ describe("asynchronous scan application", () => {
         ...request,
         idempotencyKey: "same",
         targetMarkets: [...request.targetMarkets, ...request.targetMarkets],
-        catalogVersion: "1.3.0",
+        catalogVersion: "1.4.0",
       }),
     ]);
     expect(results).toMatchObject([
@@ -241,6 +243,51 @@ describe("asynchronous scan application", () => {
       ok: true,
       value: { job: { id: "job-2" } },
     });
+  });
+  it("maps a repository rate limit to a sanitized error and keeps replay free", async () => {
+    let ordinal = 0;
+    const repository = createMemoryScanRepository({
+      quotas: {
+        enabled: true,
+        limits: {
+          windowSeconds: 60,
+          clientPerWindow: 1,
+          originPerWindow: 100,
+          globalActiveLimit: 100,
+          retryAfterSeconds: 60,
+        },
+      },
+    });
+    const application = createScanApplication({
+      repository,
+      executor,
+      clock: () => time,
+      id: () => `job-${++ordinal}`,
+      claimToken: () => `claim-${++ordinal}`,
+    });
+    const scope = "a".repeat(64);
+    expect(
+      await application.submit({ ...request, clientScopeHash: scope, idempotencyKey: "same" }),
+    ).toMatchObject({ ok: true, value: { reused: false } });
+    // Idempotent replay returns the existing job without consuming the exhausted quota.
+    expect(
+      await application.submit({ ...request, clientScopeHash: scope, idempotencyKey: "same" }),
+    ).toMatchObject({ ok: true, value: { reused: true } });
+    const limited = await application.submit({ ...request, clientScopeHash: scope });
+    expect(limited).toMatchObject({
+      ok: false,
+      error: {
+        code: "rate_limited",
+        message: "Troppe richieste. Riprova più tardi.",
+        retryable: false,
+        retryAfterSeconds: expect.any(Number),
+      },
+      fields: [],
+    });
+    const serialized = JSON.stringify(limited);
+    expect(serialized).not.toContain(scope);
+    expect(serialized).not.toContain("client");
+    expect(serialized).not.toContain("origin");
   });
   it.each([
     [{ url: "http://localhost/?token=secret" }, "invalid_input", "url"],
@@ -267,7 +314,7 @@ describe("asynchronous scan application", () => {
     expect(await setup({ execute }).application.runNext()).toEqual({ ok: true, value: null });
     expect(execute).not.toHaveBeenCalled();
   });
-  it.each(["1.0.0", "1.1.0", "1.2.0", "1.3.0"] as const)(
+  it.each(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"] as const)(
     "pins catalog %s and persists the entire report before exposing completion",
     async (catalogVersion) => {
       const { application, repository } = setup();

@@ -16,6 +16,10 @@
       "types": "./dist/business.d.ts",
       "import": "./dist/business.js"
     },
+    "./contact-form": {
+      "types": "./dist/contact-form.d.ts",
+      "import": "./dist/contact-form.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

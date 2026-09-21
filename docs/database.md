@@ -62,6 +62,53 @@ Non modificare una migrazione pubblicata: aggiungere il prossimo file numerato.
 Nessun rollback distruttivo automatico; un batch oltre i timeout richiede un piano
 di migrazione revisionato, non la disattivazione implicita dei limiti runtime.
 
+## Quote di creazione distribuite
+
+Con le quote attive (`SCAN_RATE_LIMIT_ENABLED=true`, default disattivato) la
+transazione di creazione acquisisce un advisory lock fisso di creazione
+(`pg_advisory_xact_lock`) che serializza i processi, poi verifica nell'ordine:
+limite globale dei job `queued|running` (COUNT su scan_jobs), quota client
+(`clientScopeHash`) e quota origine (SHA-256 dell'origine canonica, calcolato con
+le utility URL esistenti prima dell'hash). Finestra fissa allineata all'epoca e
+clock PostgreSQL per finestra e Retry-After; i contatori vivono in
+`scan_quota_counters` (007, forward-only). Solo una creazione effettiva consuma:
+replay idempotente e conflitto 409 restituiscono prima di ogni contatore, e
+contatori e job committano o rollback insieme — un fallimento del contatore
+annulla anche il job. Il cleanup è limitato: la transazione elimina solo le
+finestre scadute delle due chiavi toccate. Nessun indirizzo IP, URL o cookie è
+persistito nelle quote; le chiavi sono esclusivamente SHA-256 esadecimali. Senza
+quote attive il comportamento resta quello storico. L'adapter in memoria replica
+lo stesso contratto con clock iniettato.
+
+## Retention e cancellazione automatica
+
+Comando di manutenzione separato dal runtime (`pnpm --filter @site-compliance/database retention`,
+solo PostgreSQL, mai un fallback in memoria), disabilitato per default: richiede
+`SCAN_RETENTION_ENABLED=true`; `SCAN_RETENTION_DRY_RUN=true` restituisce solo
+conteggi aggregati senza mutazioni. Policy predefinita e validata:
+`completed|partial` eliminati dopo 30 giorni, `failed` dopo 7; `queued|running`
+mai eliminati (anche con lease scaduta). Contatori quota eliminabili solo dopo
+la fine della finestra più un margine (`SCAN_RETENTION_QUOTA_MARGIN_SECONDS`,
+default 3600); la finestra configurata deve corrispondere a quella del rate
+limiting. Migration history e metadati strutturali non vengono mai toccati.
+
+Ogni batch seleziona con `FOR UPDATE SKIP LOCKED` e cancella nella stessa
+transazione ricontrollando stato e cutoff sul clock PostgreSQL: sweep
+concorrenti (più processi) non elaborano due volte la stessa riga, il limite di
+batch (`SCAN_RETENTION_BATCH_SIZE`, default 100) e il numero massimo di batch
+(`SCAN_RETENTION_MAX_BATCHES`, default 10) delimitano ogni esecuzione e un errore
+annulla l'intero batch. La cancellazione è definitiva (hard delete): report e
+record di idempotenza non sono recuperabili e le letture restituiscono 404;
+nessuna archiviazione o legal hold in questo incremento. I log contengono solo
+conteggi, durata e nomi evento: mai job ID, URL, hash, cookie, report o
+credenziali; il pool è chiuso in `finally` e gli errori escono non-zero.
+
+La migrazione 008 aggiunge due indici mirati (job terminali per `finished_at`,
+contatori per `window_start`) senza modificare 001–007. Nessun processo
+periodico parte automaticamente durante import/build/test: in produzione la
+retention è un requisito operativo da schedulare esternamente (es. cron di
+infrastruttura) con il dry-run periodico come controllo.
+
 ## Idempotenza e acquisizione
 
 Create usa una transazione e `INSERT ... ON CONFLICT (idempotency_key) DO NOTHING`.

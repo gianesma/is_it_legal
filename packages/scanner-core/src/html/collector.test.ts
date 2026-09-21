@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ScanJob } from "@site-compliance/shared";
-import { htmlEvidenceSchema, htmlCollectionEvidenceSchema } from "@site-compliance/shared";
+import {
+  contactFormEvidenceSchema,
+  htmlEvidenceSchema,
+  htmlCollectionEvidenceSchema,
+} from "@site-compliance/shared";
 import { createTransport } from "../transport/engine.js";
 import type { NetworkIo, WireResponse } from "../transport/ports.js";
 import { DEFAULT_SCAN_LIMITS } from "../security.js";
@@ -155,6 +159,8 @@ describe("limited collection over the secure transport, offline", () => {
     await h.collector.collect(job, signal());
     expect(h.urls).toHaveLength(2);
   });
+  // CPU-bound queue truncation over 200 links per page; under the parallel turbo test load the
+  // default 5s timeout is exceeded without any logic failure.
   it("bounds the pending queue and retains a later high-priority candidate", async () => {
     const h = harness((_url, request) =>
       response(
@@ -173,7 +179,7 @@ describe("limited collection over the secure transport, offline", () => {
       status: "partial",
       pendingUrls: 500,
     });
-  });
+  }, 15000);
   it("stops cleanly at ten pages with an explicit partial summary", async () => {
     const h = harness((url) =>
       response(
@@ -236,6 +242,15 @@ describe("limited collection over the secure transport, offline", () => {
     const result = await h.collector.collect(job, signal());
     expect(h.urls).toEqual(["https://example.com/"]);
     expect(htmlData(result).filter((item) => item.recordType === "form")).toHaveLength(2);
+    // The additive stream observes the same two forms through the collector: the destination is
+    // reported as a relation only, and the action URL is never retained there either.
+    const contactData = result.evidence
+      .filter((item) => item.collector.id === "html-contact-form")
+      .map((item) => contactFormEvidenceSchema.parse(item).data)
+      .filter((item) => item.recordType === "contact_form");
+    expect(contactData.map((item) => item.actionRelation)).toEqual(["same_origin", "external"]);
+    expect(JSON.stringify(contactData)).not.toContain("process");
+    expect(JSON.stringify(contactData)).not.toContain("external.example");
   });
   it("blocks mutative initial URLs and initial redirects", async () => {
     const h = harness(() => response("", 302, { location: "/logout" }));

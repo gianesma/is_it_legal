@@ -315,6 +315,37 @@ describe("POST /api/v1/scans", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ code: "idempotency_conflict" });
   });
+  it("maps a rate limit to 429 with an integer Retry-After and no quota detail", async () => {
+    const application = makeApplication();
+    application.submit = vi.fn(
+      async (): Promise<ApplicationResult<{ job: ManagedScanJob; reused: boolean }>> => ({
+        ok: false,
+        error: publicScanError("rate_limited", "waiting", { retryAfterSeconds: 42 }),
+        fields: [],
+      }),
+    );
+    const { handlers } = makeHandlers({ application });
+    const response = await handlers.create(postRequest(validBody));
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("42");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const body = await response.json();
+    expect(body).toMatchObject({
+      code: "rate_limited",
+      status: 429,
+      title: "Troppe richieste",
+      detail: "Troppe richieste. Riprova più tardi.",
+      type: "about:blank",
+    });
+    const serialized = JSON.stringify(body);
+    expect(serialized).not.toMatch(/client|origin|hash|quota|url|example\.com/i);
+  });
+  it("never touches the limiter or the repository when the API is disabled", async () => {
+    const { handlers, loadApplication } = makeHandlers({ enabled: false });
+    const response = await handlers.create(postRequest(validBody));
+    expect(response.status).toBe(404);
+    expect(loadApplication).not.toHaveBeenCalled();
+  });
 
   it("maps an application failure to 500 with a fixed message", async () => {
     const application = makeApplication();

@@ -56,8 +56,8 @@ export function deriveScanTerminalStatus(input: unknown): "completed" | "partial
   return report.job.status === "partial" || incomplete ? "partial" : "completed";
 }
 
-/** 1.3.0 is the additive business catalog; earlier versions remain for explicit replay. */
-export const supportedCatalogSchema = z.enum(["1.0.0", "1.1.0", "1.2.0", "1.3.0"]);
+/** 1.4.0 is the additive contact-form catalog; earlier versions remain for explicit replay. */
+export const supportedCatalogSchema = z.enum(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"]);
 export const opaqueJobIdSchema = z
   .string()
   .min(1)
@@ -118,7 +118,7 @@ export const scanSubmissionSchema = z
     ...scanRequestSchema.shape,
     // Resolved here, before job creation: the persisted version stays stable across
     // queueing, replay and future catalog updates, and participates in the canonical key.
-    catalogVersion: supportedCatalogSchema.default("1.3.0"),
+    catalogVersion: supportedCatalogSchema.default("1.4.0"),
     idempotencyKey: idempotencyKeySchema.optional(),
     clientScopeHash: clientScopeHashSchema.optional(),
   })
@@ -147,6 +147,7 @@ export const publicScanErrorCodeSchema = z.enum([
   "unsupported_catalog",
   "idempotency_conflict",
   "not_found",
+  "rate_limited",
 ]);
 const messages = Object.freeze({
   invalid_input: "Controlla i dati della richiesta.",
@@ -159,6 +160,7 @@ const messages = Object.freeze({
   unsupported_catalog: "La versione richiesta dei controlli non è disponibile.",
   idempotency_conflict: "La chiave è già associata a una richiesta diversa.",
   not_found: "La scansione richiesta non è disponibile.",
+  rate_limited: "Troppe richieste. Riprova più tardi.",
 });
 export const publicScanErrorSchema = z
   .object({
@@ -166,6 +168,7 @@ export const publicScanErrorSchema = z
     message: z.string(),
     retryable: z.boolean(),
     phase: scanPhaseSchema,
+    retryAfterSeconds: z.number().int().min(1).max(3600).optional(),
   })
   .strict()
   .refine(
@@ -174,16 +177,24 @@ export const publicScanErrorSchema = z
       error.retryable ===
         ["connection_failed", "timeout", "repository_unavailable"].includes(error.code),
     "Invalid public error",
+  )
+  .refine(
+    (error) => (error.code === "rate_limited") === (error.retryAfterSeconds !== undefined),
+    "Invalid rate limit response",
   );
 export function publicScanError(
   code: z.infer<typeof publicScanErrorCodeSchema>,
   phase: z.infer<typeof scanPhaseSchema>,
+  options?: { retryAfterSeconds?: number },
 ) {
   return publicScanErrorSchema.parse({
     code,
     phase,
     message: messages[code],
     retryable: ["connection_failed", "timeout", "repository_unavailable"].includes(code),
+    ...(options?.retryAfterSeconds !== undefined
+      ? { retryAfterSeconds: options.retryAfterSeconds }
+      : {}),
   });
 }
 

@@ -4,6 +4,7 @@ export * from "./env.js";
 export * from "./html.js";
 export * from "./consent-evidence.js";
 export * from "./business-evidence.js";
+export * from "./contact-form-evidence.js";
 export * from "./site-evidence-index.js";
 export * from "./scan-lifecycle.js";
 

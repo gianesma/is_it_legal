@@ -88,6 +88,30 @@ describe("pure HTTP v1 presenters", () => {
     }
     expect(mapScanApplicationErrorV1(new Error("repository_unavailable"), "read").status).toBe(500);
   });
+  it("maps a rate limit to the generic 429 problem with only the integer Retry-After", () => {
+    const result = {
+      ok: false as const,
+      error: publicScanError("rate_limited", "waiting", { retryAfterSeconds: 7 }),
+      fields: [],
+    };
+    const response = presentCreateScanResultV1(result);
+    expect(response).toMatchObject({
+      status: 429,
+      contentType: "application/problem+json",
+      retryAfterSeconds: 7,
+      body: {
+        code: "rate_limited",
+        apiVersion: "v1",
+        type: "about:blank",
+        title: "Troppe richieste",
+        detail: "Troppe richieste. Riprova più tardi.",
+      },
+    });
+    expect(createScanResponseV1Schema.safeParse(response).success).toBe(true);
+    const serialized = JSON.stringify(response);
+    expect(serialized).not.toMatch(/client|origin|hash|quota|url/i);
+    expect(serialized).not.toContain("example.com");
+  });
   it("maps body/header to the existing flat application command and deduplicates through the service", async () => {
     const mapped = mapCreateScanRequestV1(
       {
@@ -100,7 +124,7 @@ describe("pure HTTP v1 presenters", () => {
     if (!mapped.ok) throw new Error("Expected command");
     expect(mapped.command).toEqual({
       ...request,
-      catalogVersion: "1.3.0",
+      catalogVersion: "1.4.0",
       idempotencyKey: "Distinct-Key",
     });
     let id = 0;
@@ -278,6 +302,7 @@ describe("pure HTTP v1 presenters", () => {
   it.each(publicScanErrorCodeSchema.options)(
     "maps application code %s exhaustively with fixed public messages",
     (code) => {
+      const limited = code === "rate_limited";
       const expected =
         code === "invalid_input" || code === "unsupported_catalog"
           ? 400
@@ -285,10 +310,15 @@ describe("pure HTTP v1 presenters", () => {
             ? 409
             : code === "repository_unavailable"
               ? 503
-              : 500;
-      expect(mapScanApplicationErrorV1(publicScanError(code, "waiting"), "create").status).toBe(
-        expected,
+              : limited
+                ? 429
+                : 500;
+      const response = mapScanApplicationErrorV1(
+        publicScanError(code, "waiting", limited ? { retryAfterSeconds: 5 } : undefined),
+        "create",
       );
+      expect(response.status).toBe(expected);
+      if (limited) expect(response).toMatchObject({ retryAfterSeconds: 5 });
     },
   );
   it("maps unavailable dependencies to 503 and unknown exceptions to generic 500", () => {

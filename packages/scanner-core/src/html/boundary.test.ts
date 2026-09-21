@@ -19,6 +19,7 @@ describe("HTML runtime boundaries", () => {
       "./business.js",
       "./candidates.js",
       "./consent.js",
+      "./contact-form.js",
       "./parser.js",
       "./policy.js",
       "./evidence-index.js",

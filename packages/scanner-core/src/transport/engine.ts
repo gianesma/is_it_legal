@@ -1,7 +1,8 @@
 import { isIP } from "node:net";
 import { createHash } from "node:crypto";
 import { isPublicIp, parsePublicHttpUrl } from "@site-compliance/shared";
-import { DEFAULT_SCAN_LIMITS as limits } from "../security.js";
+import { DEFAULT_SCAN_LIMITS } from "../security.js";
+import type { ScanLimits } from "../security.js";
 import { SecureHttpUrl, SecureTransportError, redactTransportUrl } from "./contracts.js";
 import type {
   ConnectionMetadata,
@@ -25,8 +26,12 @@ function singleHeader(
   return value;
 }
 
-/** Internal composition only; the public factory always uses nativeIo. */
-export function createTransport(io: NetworkIo): SecureHttpTransport {
+/** Internal composition only; the public factory always uses nativeIo. Limits can only be
+ * narrowed (see narrowScanLimits): without an explicit value the published defaults apply. */
+export function createTransport(
+  io: NetworkIo,
+  limits: ScanLimits = DEFAULT_SCAN_LIMITS,
+): SecureHttpTransport {
   let deadline: number | undefined;
   let active = 0;
   let pages = 0;

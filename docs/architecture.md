@@ -99,6 +99,15 @@ di concorrenza worker e rate limiting globale sono validati ma non applicati sen
 coda/scheduler. Il trasporto applica invece i budget e la concorrenza della singola
 sessione. Il worker può partire senza un database.
 
+Il comando one-shot locale richiede sempre la dichiarazione esplicita di URL, sede legale
+e mercati: nessun valore predefinito, nessuna deduzione dal dominio o dal contenuto
+raccolto, nessun completamento dei mercati dalla sede e nessuna ricerca esterna. I codici
+seguono gli stessi schemi del POST API, `worldwide` conserva la semantica e le
+incompatibilità del contratto condiviso e una dichiarazione assente o non valida fallisce
+prima di allowlist, DNS, pool e rete. La submission validata e risolta è quella persistita
+e usata per applicabilità, idempotenza e report; il dry-run la valida per intero senza
+rete, pool o repository.
+
 La CI usa Node 22 e pnpm fissato in packageManager, installazione frozen,
 Prettier, ESLint, typecheck, Vitest e build Next/worker. I test usano evidenze e
 resolver sintetici: nessun sito pubblico è interrogato. Solo la suite separata
@@ -166,6 +175,12 @@ interfacce o implementazioni speculative per tale analisi.
    quattro regole aziendali UE27/GB) e replica byte per byte le closure documentali e
    di consenso; `business-evaluation.ts` contiene solo logica pura e prudente sul
    flusso `html-business`, con la sede come unico segnale prudente di pertinenza.
+8. `contact-form.ts` pubblica il catalogo additivo 1.4.0 (sedici regole vincolate più
+   quattro regole contact-form UE27/GB e una baseline tecnica globale condivisa sulla
+   configurazione di invio) e replica byte per byte le closure documentali, di
+   consenso e aziendali; `contact-form-evaluation.ts` contiene solo logica pura e
+   prudente sul flusso `html-contact-form`: sono valutati solo i moduli classificati
+   contact o support e nessun esito dipende dall'ordine delle evidenze.
 
 `scanner-core.evaluateScanEvidence` assembla il report senza contenere il catalogo
 né importare client di rete dal proprio ingresso principale. L'ingresso additivo
@@ -200,6 +215,16 @@ Responsabilità:
   finally. `SecureHttpResponse` ed errori restano privi di corpo e URL completi.
   MIME/charset sono etichette filtrate, non header arbitrari. SHA-256 del corpo è
   disponibile nella callback; il buffer non deve essere trattenuto dal consumatore.
+  `narrowScanLimits` ammette soltanto budget restringenti (mai superiori ai default,
+  chiavi sconosciute rifiutate): il collector HTML e la factory sicura li accettano
+  come opzione, usata dal comando one-shot locale, senza toccare file pubblicati.
+
+La composizione web (`scan-api/compose.ts`) costruisce il repository PostgreSQL con
+le quote di creazione derivate dall'ambiente validato (`scanQuotaConfigFromEnv`):
+disattivate per default e per bypass locale/test, obbligatorie in produzione con
+l'API attiva. I due adapter (memory e PostgreSQL) condividono lo stesso contratto
+di quota, verificato dagli stessi test.
+
 - `html/policy.ts`: indicatori IT/EN, priorità, esclusioni di navigazione e redazione.
 - `html/consent.ts`: vocabolario IT/EN di token e azioni di consenso. Solo parole di
   elenchi chiusi, mai valori grezzi di attributi o testi di pagina.
@@ -222,6 +247,14 @@ Responsabilità:
 - `shared/business-evidence.ts`: flusso additivo `html-business@1.0.0` (segnali di
   presenza, mai valori) e indice aziendale con priorità pagina → riferimento interno
   → esterno. Ignorato dai cataloghi 1.0.0–1.2.0; letto soltanto dal catalogo 1.3.0.
+- `html/contact-form.ts`: vocabolario IT/EN chiuso e classificatori prudenti del flusso
+  dei moduli di contatto (finalità apparente del modulo, categoria dei campi, finalità
+  apparente di checkbox e radio, categorie generiche di antiautomazione). Solo nomi di
+  elenchi chiusi: mai un nome tecnico di campo, un valore, un testo di label o una chiave.
+- `shared/contact-form-evidence.ts`: flusso additivo `html-contact-form@1.0.0` con i
+  propri limiti e la validazione che compone quella aziendale, più l'indice puro con
+  priorità riferimento dentro il form → riferimento nella pagina osservata. Ignorato
+  dai cataloghi 1.0.0–1.3.0; letto soltanto dal catalogo 1.4.0.
 
 La prima richiesta può seguire redirect sicuri verso altra origine. La sua origine
 finale diventa vincolante per tutte le successive richieste. Ogni redirect successivo
@@ -269,8 +302,9 @@ deve imporre quote CPU/memoria e isolamento del worker.
 
 Il worker aggiunge una fixture locale di due pagine, usando soltanto l'API del
 collector e un trasporto simulato. Non conosce il parser e non invia richieste.
-Valuta ora le condizioni documentali del catalogo 1.1.0 e la baseline di consenso
-del catalogo 1.2.0 per UE e GB.
+Valuta ora i cataloghi storici in replay esplicito e il default risolto 1.4.0
+attraverso il dispatcher senza fallback: una versione sconosciuta fallisce come
+errore pubblico sanitizzato.
 Più evidenze di trasporto passate al catalogo richiedono
 selezione umana, come già previsto; non si cambia questa semantica retroattivamente.
 
@@ -464,6 +498,53 @@ a vincolare i propri file, nessun byte o hash precedente è cambiato e i quattro
 lock sono verificati insieme. Il corpus di nove casi è riusato nei test di
 catalogo: matrice degli esiti, applicabilità per sede/mercato/worldwide,
 determinismo, falsi positivi, lock e replay.
+
+## Flusso additivo dei moduli di contatto
+
+`packages/scanner-core/src/html/contact-form.ts` osserva i moduli già raccolti nella stessa
+traversata del parser: nessuna seconda passata sul DOM, nessuna duplicazione della scoperta
+dei campi e nessun riuso degli identificativi bloccati — gli ordinali del flusso sono propri
+(`contact:form:N`, `contact:form:N:field:i`, `contact:form:N:checkbox:i`,
+`contact:reference:i`). I record `html-contact-form@1.0.0` compongono gli schemi pubblicati:
+la validazione dell'intera raccolta estende quella aziendale, che a sua volta estende
+consenso e HTML, quindi un record di questo flusso non può riferirsi a una pagina, a un form
+o a un link inesistente, né a una risorsa di un'altra pagina o di un altro job.
+
+Classificazione prudente e deterministica dalla sola dichiarazione del modulo: percorso
+dell'action, parole dell'identificativo e label dei propri controlli di invio. Le label dei
+campi dati non contribuiscono, così una checkbox di newsletter o di marketing dentro un
+modulo di contatto non riclassifica il modulo. Ordine: password osservata → accesso;
+esclusioni di vocabolario per priorità (checkout, accesso, ricerca, newsletter, commenti);
+diciture di contatto → contatto; diciture di supporto → supporto; campo messaggio →
+contatto; verbo di invio generico con un campo email → contatto; altrimenti escluso con
+motivo apparente `not_a_contact_form`. L'ambiguità non viene mai risolta a favore del
+contatto.
+
+Osservazioni per modulo e per controllo: categoria dei campi (nome, email, telefono,
+messaggio, file, altro), `required`, presenza di un `autocomplete` significativo, tipo di
+associazione label (`explicit`, `wrapping`, `none`, `ambiguous`) e associazione aria
+(`aria_label`, `aria_labelledby`, `none`); metodo GET/POST e sola relazione dell'action
+(stessa origine, esterna, assente); checkbox e radio con `required`, `checked` statico e
+finalità apparente (presa visione privacy, marketing, termini, ambigua), incluse le
+finalità accorpate nello stesso controllo; riferimenti a Privacy Policy o termini osservati
+dentro il form o sulla pagina; presenza generica di CAPTCHA/antispam. Un riepilogo per
+pagina dichiara osservati e conservati, fonti, troncamento e completezza del flusso senza
+toccare la copertura del record di pagina bloccato.
+
+Minimizzazione: nessun valore, nome tecnico di campo, token nascosto, testo libero, email,
+telefono, azione completa o chiave CAPTCHA viene conservato; nessun modulo viene inviato e
+nessun JavaScript viene eseguito. `checked` nel markup è un solo segnale statico e una label
+o un link vicino non sono un consenso: da una checkbox, da una label o da un riferimento non
+si deduce alcun consenso valido. L'assenza di un modulo non prova un'assenza reale: la
+classificazione resta una finalità apparente, `not_observed` significa soltanto "non trovato
+nelle pagine raccolte" e la copertura incompleta resta dichiarata.
+
+L'indice `buildContactFormEvidenceIndex` è puro e deterministico: per ogni categoria
+conserva la candidata preferita e ogni alternativa con fonti, termini di vocabolario chiuso
+e motivi, e le osservazioni di campi e controlli restano raggiungibili dal candidato del
+proprio modulo. Nessun catalogo legge questo flusso: `publications/1.0.0`–`1.3.0` restano
+byte-identiche, la versione di catalogo predefinita non cambia e i quattro cataloghi
+pubblicati producono gli stessi risultati con o senza le nuove evidenze.
 
 ## Percorso della versione: default 1.3.0 e dispatch del worker
 

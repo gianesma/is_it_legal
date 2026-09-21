@@ -45,7 +45,7 @@ describe("additive scheduling contracts", () => {
         ...input,
         targetMarkets: [...input.targetMarkets].reverse(),
         siteContext: { ...input.siteContext, declaredProcessing: ["contact_forms", "analytics"] },
-        catalogVersion: "1.3.0",
+        catalogVersion: "1.4.0",
       }),
     );
     expect(JSON.stringify(input)).toBe(before);
@@ -107,7 +107,7 @@ describe("additive scheduling contracts", () => {
       status: "queued",
       phase: "waiting",
       attempt: 0,
-      catalogVersion: "1.3.0",
+      catalogVersion: "1.4.0",
     });
     expect(
       managedScanJobSchema.parse({
@@ -140,5 +140,34 @@ describe("additive scheduling contracts", () => {
       false,
     );
     expect(publicScanErrorSchema.safeParse({ ...error, retryable: false }).success).toBe(false);
+  });
+  it("rate-limited errors carry a generic message and exactly one integer Retry-After", () => {
+    const limited = publicScanError("rate_limited", "waiting", { retryAfterSeconds: 7 });
+    expect(limited).toMatchObject({
+      code: "rate_limited",
+      message: "Troppe richieste. Riprova più tardi.",
+      retryable: false,
+      retryAfterSeconds: 7,
+    });
+    expect(publicScanErrorSchema.safeParse(limited).success).toBe(true);
+    // No quota detail, no decimals and no Retry-After outside the rate-limited code.
+    expect(publicScanErrorSchema.safeParse({ ...limited, retryAfterSeconds: 1.5 }).success).toBe(
+      false,
+    );
+    expect(
+      publicScanErrorSchema.safeParse({ ...limited, retryAfterSeconds: undefined }).success,
+    ).toBe(false);
+    expect(
+      publicScanErrorSchema.safeParse({
+        ...publicScanError("timeout", "waiting"),
+        retryAfterSeconds: 7,
+      }).success,
+    ).toBe(false);
+    expect(
+      publicScanErrorSchema.safeParse({
+        ...limited,
+        detail: "client quota exceeded",
+      }).success,
+    ).toBe(false);
   });
 });

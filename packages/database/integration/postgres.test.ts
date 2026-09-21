@@ -56,7 +56,64 @@ describe("PostgreSQL storage and SQL integrity", () => {
     expect((await admin.query("SELECT * FROM schema_migrations ORDER BY name")).rows).toEqual(
       before.rows,
     );
-    expect(before.rows).toHaveLength(5);
+    expect(before.rows).toHaveLength(8);
+  });
+  it("applies 006 incrementally on a schema at 005, preserving historical rows and history", async () => {
+    await clearSchema();
+    const all = await loadMigrations();
+    expect(all.map((migration) => migration.name)).toEqual([
+      "001_scan_jobs.sql",
+      "002_monotone_transitions.sql",
+      "003_client_scope.sql",
+      "004_consent_catalog.sql",
+      "005_business_catalog.sql",
+      "006_contact_form_catalog.sql",
+      "007_scan_quota_counters.sql",
+      "008_retention_indexes.sql",
+    ]);
+    // A schema migrated with the historical runner at 005 keeps a persisted 1.3.0 job.
+    await inTransaction(admin, async (client) => {
+      for (const migration of all.slice(0, 5)) {
+        await client.query(migration.sql);
+        await client.query("INSERT INTO schema_migrations (name, checksum) VALUES ($1, $2)", [
+          migration.name,
+          migration.checksum,
+        ]);
+      }
+    });
+    const repository = createPostgresScanRepository(admin);
+    await repository.createJob({ ...job("historical-1-3-0"), catalogVersion: "1.3.0" });
+    await migrate(admin);
+    expect((await admin.query("SELECT name FROM schema_migrations ORDER BY name")).rows).toEqual(
+      all.map((migration) => ({ name: migration.name })),
+    );
+    // The historical row keeps its persisted version and the CHECK now admits 1.4.0.
+    expect(await repository.findJob("historical-1-3-0")).toMatchObject({
+      id: "historical-1-3-0",
+      catalogVersion: "1.3.0",
+    });
+    const modern = await repository.createJob({ ...job("modern-1-4-0"), catalogVersion: "1.4.0" });
+    if (modern.status !== "created" && modern.status !== "existing")
+      throw new Error("Unexpected repository result");
+    expect(modern.job.catalogVersion).toBe("1.4.0");
+    // Idempotence: migrating again changes nothing.
+    const before = await admin.query("SELECT * FROM schema_migrations ORDER BY name");
+    await migrate(admin);
+    expect((await admin.query("SELECT * FROM schema_migrations ORDER BY name")).rows).toEqual(
+      before.rows,
+    );
+  });
+  it("admits 1.4.0 and rejects future catalog versions at the CHECK level", async () => {
+    const repository = createPostgresScanRepository(admin);
+    await repository.createJob(job("version-1-4-0"));
+    expect(await repository.findJob("version-1-4-0")).toMatchObject({
+      catalogVersion: "1.4.0",
+    });
+    await expect(
+      admin.query("UPDATE scan_jobs SET catalog_version = '1.5.0' WHERE id = $1", [
+        "version-1-4-0",
+      ]),
+    ).rejects.toMatchObject({ code: "23514" });
   });
   it("rolls back all DDL and migration history when the second migration fails", async () => {
     await clearSchema();

@@ -33,7 +33,8 @@ export function repositoryContract(name: string, setup: () => Promise<Harness>) 
       expect(results.filter((item) => item.status === "existing")).toHaveLength(7);
       const found = await repository.findByIdempotencyKey(null, "same");
       for (const result of results)
-        if (result.status !== "conflict") expect(result.job).toEqual(found);
+        if (result.status === "created" || result.status === "existing")
+          expect(result.job).toEqual(found);
       expect(
         await repository.createJob({ ...job("different", "same"), catalogVersion: "1.0.0" }),
       ).toEqual({ status: "conflict" });

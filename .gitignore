@@ -13,3 +13,6 @@ Thumbs.db
 # Artefatti generati locali, rigenerati da Next.js / Graphify
 apps/web/next-env.d.ts
 graphify-out/cache/
+
+# Configurazione locale one-shot (contiene hostname reali: mai committata)
+/apps/worker/one-shot-allowlist.json

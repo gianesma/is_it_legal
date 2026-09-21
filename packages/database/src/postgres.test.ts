@@ -140,6 +140,9 @@ describe("PostgreSQL boundary offline", () => {
       "003_client_scope.sql",
       "004_consent_catalog.sql",
       "005_business_catalog.sql",
+      "006_contact_form_catalog.sql",
+      "007_scan_quota_counters.sql",
+      "008_retention_indexes.sql",
     ]);
   });
   it("creates a bounded lazy pool and closes without making a database connection", async () => {

@@ -64,6 +64,35 @@ describe("catalog version dispatch for collected evidence", () => {
       4,
     );
   });
+  it("resolves 1.4.0 through the additive contact-form entry with all twenty-one rules", async () => {
+    const collected = await collectLocalHtmlFixture(
+      {
+        id: "local-html-fixture",
+        status: "queued" as const,
+        createdAt: businessTime,
+        request: evaluatedJob.request,
+      },
+      () => businessTime,
+    );
+    const report = evaluateCollectedEvidence({
+      job: {
+        ...evaluatedJob,
+        createdAt: businessTime,
+        startedAt: businessTime,
+        finishedAt: businessTime,
+      },
+      evidence: collected.evidence,
+      evaluatedAt: businessTime,
+      limitations: collected.limitations,
+      catalogVersion: "1.4.0",
+    });
+    expect(scanReportSchema.parse(report)).toEqual(report);
+    expect(report.evaluationRun?.catalogVersion).toBe("1.4.0");
+    expect(report.rules).toHaveLength(21);
+    expect(
+      report.evaluations.filter((item) => item.ruleId.startsWith("contact-form.")),
+    ).toHaveLength(5);
+  });
   it("keeps 1.0.0 and 1.1.0 on the pinned historical evaluators, ignoring the consent stream", async () => {
     const collected = await collectLocalHtmlFixture();
     const withoutConsent = collected.evidence.filter(

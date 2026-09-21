@@ -49,6 +49,13 @@
       "node": {
         "import": "./dist/business/index.js"
       }
+    },
+    "./contact-form": {
+      "types": "./dist/contact-form/index.d.ts",
+      "browser": null,
+      "node": {
+        "import": "./dist/contact-form/index.js"
+      }
     }
   },
   "files": [

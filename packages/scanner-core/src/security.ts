@@ -11,6 +11,32 @@ export const DEFAULT_SCAN_LIMITS = Object.freeze({
   maxConcurrentRequestsPerScan: 1,
 });
 
+export type ScanLimits = typeof DEFAULT_SCAN_LIMITS;
+
+/**
+ * Narrowing only: each supplied value must be a positive integer at most the published default.
+ * There is deliberately no way to relax a budget, and unknown keys are rejected. The defaults
+ * keep serving every existing caller unchanged.
+ */
+export function narrowScanLimits(input: unknown): ScanLimits {
+  if (input === undefined) return DEFAULT_SCAN_LIMITS;
+  if (input === null || typeof input !== "object" || Array.isArray(input))
+    throw new Error("Invalid scan limits");
+  const result: Record<string, number> = { ...DEFAULT_SCAN_LIMITS };
+  for (const [key, value] of Object.entries(input)) {
+    const defaultValue = result[key];
+    if (
+      defaultValue === undefined ||
+      !Number.isInteger(value) ||
+      (value as number) <= 0 ||
+      (value as number) > defaultValue
+    )
+      throw new Error("Invalid scan limits");
+    result[key] = value as number;
+  }
+  return result as ScanLimits;
+}
+
 /** Must return ALL A and AAAA answers. The native transport additionally bounds resolution time. */
 export type DnsResolver = (hostname: string) => Promise<readonly string[]>;
 

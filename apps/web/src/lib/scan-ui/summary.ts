@@ -104,14 +104,23 @@ export function summarizeScanResource(resource: ScanResourceV1): ScanSummaryView
       suggestions.add(
         "Copertura limitata al markup statico: completezza, autenticità, titolarità e natura commerciale non sono verificate e nessun registro è consultato. È necessaria una revisione legale prima di ogni conclusione.",
       );
+    // A contact-form row must never read as a clearance: a checkbox, a privacy link or a POST
+    // declaration observed in static markup proves no consent, no compliance and no security.
+    const contactFormStaticOnly =
+      evaluation.ruleId.startsWith("contact-form.") && evaluation.outcome === "no_concern_observed";
+    if (contactFormStaticOnly)
+      suggestions.add(
+        "Copertura limitata al markup statico: nessun invio è stato eseguito. Una checkbox, un link alla privacy o un POST osservati non provano consenso valido, conformità o sicurezza; l'assenza statica di scelte marketing non prova un'assenza reale. È necessaria una revisione manuale prima di ogni conclusione.",
+      );
     return {
       title: rule?.title ?? evaluation.ruleId,
       jurisdiction: evaluation.jurisdiction.name,
-      outcome: businessStaticOnly
-        ? "Nessun rilievo osservato staticamente"
-        : staticAbsenceOnly
-          ? "Nessun banner/CMP osservato staticamente"
-          : (OUTCOME_LABELS[evaluation.outcome] ?? evaluation.outcome),
+      outcome:
+        businessStaticOnly || contactFormStaticOnly
+          ? "Nessun rilievo osservato staticamente"
+          : staticAbsenceOnly
+            ? "Nessun banner/CMP osservato staticamente"
+            : (OUTCOME_LABELS[evaluation.outcome] ?? evaluation.outcome),
       risk: evaluation.risk !== null ? (RISK_LABELS[evaluation.risk] ?? evaluation.risk) : null,
       confidence: CONFIDENCE_LABELS[evaluation.confidence] ?? evaluation.confidence,
       requiresHumanReview: evaluation.requiresHumanReview,

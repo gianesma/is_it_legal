@@ -132,6 +132,11 @@ export const scanProblemDefinitionsV1 = Object.freeze({
     title: "Contenuto troppo grande",
     detail: "Il corpo della richiesta supera il limite di 16 KiB.",
   },
+  rate_limited: {
+    status: 429,
+    title: "Troppe richieste",
+    detail: "Troppe richieste. Riprova più tardi.",
+  },
 } as const);
 export const scanProblemCodeV1Schema = z.enum([
   "invalid_request",
@@ -141,6 +146,7 @@ export const scanProblemCodeV1Schema = z.enum([
   "internal_error",
   "service_unavailable",
   "payload_too_large",
+  "rate_limited",
 ]);
 export const scanProblemV1Schema = z
   .strictObject({
@@ -153,6 +159,7 @@ export const scanProblemV1Schema = z
       z.literal(404),
       z.literal(409),
       z.literal(413),
+      z.literal(429),
       z.literal(500),
       z.literal(503),
     ]),
@@ -179,8 +186,14 @@ const problemResponse = z
     status: scanProblemV1Schema.shape.status,
     contentType: z.literal("application/problem+json"),
     body: scanProblemV1Schema,
+    retryAfterSeconds: z.number().int().min(1).max(3600).optional(),
   })
-  .refine((response) => response.status === response.body.status, "Mismatched HTTP status");
+  .refine((response) => response.status === response.body.status, "Mismatched HTTP status")
+  .refine(
+    (response) =>
+      (response.retryAfterSeconds !== undefined) === (response.body.code === "rate_limited"),
+    "Invalid rate limit response",
+  );
 export const createScanResponseV1Schema = z.union([
   z.strictObject({
     status: z.literal(202),

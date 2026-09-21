@@ -11,6 +11,10 @@ Input: URL HTTP(S), paese della sede legale e uno o più paesi/mercati di destin
 In una fase successiva: tipo di sito e trattamenti dichiarati, con opzioni esplicite
 per le informazioni sconosciute. Le dichiarazioni dell'utente non sono evidenze
 tecniche verificate. La sede non determina da sola la normativa applicabile.
+Anche il comando one-shot locale richiede sempre sede e mercati dichiarati: nessun
+valore predefinito, nessuna deduzione dal dominio o dal contenuto osservato e nessuna
+ricerca esterna che li completi; una richiesta senza sede o senza mercati è rifiutata
+prima di qualunque rete o database, e i valori dichiarati restano tali nel report.
 
 Segnali previsti: HTTPS e trasporto, cookie e tracker, banner e sue scelte,
 informative, dati aziendali, moduli e script di terzi. Il motore dovrà distinguere
@@ -83,6 +87,20 @@ solo segnali statici di presenza (`html-business`: note legali, forma societaria
 identificativi, indirizzo, contatti, riferimenti a registri) senza mai conservare
 valori: il catalogo 1.3.0 non esegue lookup o verifiche di autenticità e non deduce
 natura privata o non commerciale.
+Sui moduli di contatto si registrano osservazioni additive e versionate
+(`html-contact-form@1.0.0`): finalità apparente del modulo, categoria dei campi,
+`required`, presenza di `autocomplete`, tipo di associazione label/aria, metodo e sola
+relazione dell'azione, checkbox e radio con `checked` statico e finalità apparente,
+riferimenti a Privacy Policy o termini e presenza generica di CAPTCHA/antispam. Non
+vengono mai conservati valori, nomi tecnici dei campi, token nascosti, testi liberi,
+email, telefoni, azioni complete o chiavi CAPTCHA, nessun modulo è inviato e nessun
+JavaScript è eseguito: `checked` nel markup resta un solo segnale statico e una label o
+un link vicino non sono un consenso. I cataloghi 1.0.0–1.3.0 restano ciechi a questo
+flusso; il solo catalogo 1.4.0 lo valuta con cinque regole prudenti (reperibilità
+dell'informativa privacy presso i moduli contact/support, revisione statica delle
+scelte marketing per UE27 e GB, e una baseline tecnica globale condivisa sulla
+configurazione di invio), senza mai dedurre consensi, sicurezza o conformità da
+checkbox, link, POST o CAPTCHA.
 Nessun corpo persistito, esecuzione JS, invio di form, autenticazione o classificazione
 di tracker/finalità. Le evidenze non stabiliscono conformità, correttezza documentale
 o validità del consenso: un banner o una coppia accetta/rifiuta osservati non provano

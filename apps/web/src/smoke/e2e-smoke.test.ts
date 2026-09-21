@@ -169,6 +169,9 @@ describe.skipIf(!hasTestDatabase)("end-to-end smoke: UI contract, worker and Pos
         DATABASE_URL: smokeUrl.href,
         DATABASE_SSL: "disable",
         SCAN_LEASE_MS: "120000",
+        // Explicit offline-smoke configuration: quotas stay disabled in the test environment.
+        SCAN_RATE_LIMIT_ENABLED: "false",
+        SCAN_RATE_LIMIT_BYPASS: "false",
       });
       composition = createSharedScanApiComposition({
         env: testEnv,

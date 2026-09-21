@@ -31,6 +31,7 @@ const publicCodes = {
   connection_failed: "internal_error",
   timeout: "internal_error",
   scan_limit: "internal_error",
+  rate_limited: "rate_limited",
 } satisfies Record<PublicScanErrorCode, ScanProblemCodeV1>;
 type Operation = "create" | "read";
 
@@ -66,7 +67,15 @@ export function mapScanApplicationErrorV1(
     );
     if (safe.success) safeFields.push(safe.data);
   }
-  return problem(code, safeFields);
+  const response = problem(code, safeFields);
+  // Only the integer Retry-After crosses the boundary: never which quota was exceeded.
+  if (
+    parsed.success &&
+    parsed.data.code === "rate_limited" &&
+    parsed.data.retryAfterSeconds !== undefined
+  )
+    return { ...response, retryAfterSeconds: parsed.data.retryAfterSeconds };
+  return response;
 }
 
 /** Explicit trusted composition signal, not detection from driver codes or exception text.

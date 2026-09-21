@@ -17,7 +17,14 @@ import {
 import { inTransaction } from "./postgres-pool.js";
 import { transition } from "./transitions.js";
 import type { Mutation } from "./transitions.js";
+import { originKeySha256, parseScanQuotaConfig, windowStartOf } from "./quotas.js";
+import type { ScanQuotaConfig } from "./quotas.js";
 export { createPostgresPool } from "./postgres-pool.js";
+export { runScanRetention } from "./retention.js";
+export type { ScanRetentionConfig, ScanRetentionOutcome } from "./retention.js";
+
+/** Serializes scan creation across processes; the migration lock uses a different key. */
+const SCAN_CREATION_LOCK = 1935892851;
 
 export const CLAIM_NEXT_SQL = `
   WITH candidate AS (
@@ -36,9 +43,10 @@ export const CLAIM_NEXT_SQL = `
 /** Every row passes through this decoder, including RETURNING and report-only reads. */
 export function createPostgresScanRepository(
   pool: Pool,
-  options: { leaseMs?: number } = {},
+  options: { leaseMs?: number; quotas?: ScanQuotaConfig } = {},
 ): ScanRepository {
   const leaseMs = scanLeaseDurationSchema.parse(options.leaseMs);
+  const quotas = parseScanQuotaConfig(options.quotas);
   async function read(query: string, ...values: string[]) {
     return inTransaction(pool, async (client) => {
       const result = await client.query<Record<string, unknown>>(query, values);
@@ -107,6 +115,62 @@ export function createPostgresScanRepository(
       const job = managedScanJobSchema.parse(input);
       if (job.status !== "queued") throw new DatabaseOperationError();
       return inTransaction(pool, async (client) => {
+        // One lock serializes every creation across processes: quota checks, counters and the
+        // insert are one atomic transaction, so a concurrent burst can never exceed a limit.
+        // Replays and conflicts run under the same lock but never touch the counters.
+        if (quotas.enabled)
+          await client.query("SELECT pg_advisory_xact_lock($1)", [SCAN_CREATION_LOCK]);
+        if (quotas.enabled && job.idempotencyKey) {
+          // Replay and conflict resolve before any quota: a repeated or conflicting key is
+          // answered from the existing row and never consumes a counter.
+          const previous = await client.query<Record<string, unknown>>(
+            "SELECT * FROM scan_jobs WHERE idempotency_key = $1 AND COALESCE(client_scope_hash, '') = $2",
+            [job.idempotencyKey, job.clientScopeHash ?? ""],
+          );
+          if (previous.rows[0]) {
+            const existing = decodeJobRow(previous.rows[0]);
+            return canonicalSubmissionKey(existing) === canonicalSubmissionKey(job)
+              ? { status: "existing", job: existing }
+              : { status: "conflict" };
+          }
+        }
+        let quotaWindow: { windowStart: number; retryAfter: number } | undefined;
+        if (quotas.enabled) {
+          const nowRow = await client.query<{ now_seconds: string }>(
+            "SELECT floor(extract(epoch from clock_timestamp()))::bigint AS now_seconds",
+          );
+          const nowSeconds = Number(nowRow.rows[0]?.now_seconds ?? 0);
+          const windowStart = windowStartOf(nowSeconds, quotas.limits.windowSeconds);
+          quotaWindow = {
+            windowStart,
+            retryAfter: Math.max(1, windowStart + quotas.limits.windowSeconds - nowSeconds),
+          };
+          const active = await client.query<{ count: string }>(
+            "SELECT count(*)::int AS count FROM scan_jobs WHERE status IN ('queued', 'running')",
+          );
+          if (Number(active.rows[0]?.count ?? 0) >= quotas.limits.globalActiveLimit)
+            return {
+              status: "rate_limited",
+              retryAfterSeconds: quotas.limits.retryAfterSeconds,
+            };
+          if (job.clientScopeHash) {
+            const counted = await client.query<{ count: string }>(
+              "SELECT count FROM scan_quota_counters WHERE scope = 'client' AND window_start = $1 AND key = $2",
+              [quotaWindow.windowStart, job.clientScopeHash],
+            );
+            if (Number(counted.rows[0]?.count ?? 0) >= quotas.limits.clientPerWindow)
+              return { status: "rate_limited", retryAfterSeconds: quotaWindow.retryAfter };
+          }
+        }
+        const originKey = quotas.enabled ? originKeySha256(job.request.url) : null;
+        if (quotas.enabled && originKey) {
+          const counted = await client.query<{ count: string }>(
+            "SELECT count FROM scan_quota_counters WHERE scope = 'origin' AND window_start = $1 AND key = $2",
+            [quotaWindow?.windowStart, originKey],
+          );
+          if (Number(counted.rows[0]?.count ?? 0) >= quotas.limits.originPerWindow)
+            return { status: "rate_limited", retryAfterSeconds: quotaWindow?.retryAfter ?? 60 };
+        }
         const saved = await client.query<Record<string, unknown>>(
           `INSERT INTO scan_jobs
           (id, request, request_fingerprint, idempotency_key, client_scope_hash, catalog_version, status, phase, attempt, created_at, updated_at)
@@ -122,7 +186,32 @@ export function createPostgresScanRepository(
             job.createdAt,
           ],
         );
-        if (saved.rows[0]) return { status: "created", job: decodeJobRow(saved.rows[0]) };
+        if (saved.rows[0]) {
+          if (quotas.enabled && quotaWindow && originKey) {
+            // Counter and creation commit or roll back together; a counter failure rolls the
+            // job back as well, so there is never a job without its consumed quota.
+            const increment = (scope: "client" | "origin", key: string) =>
+              client.query(
+                `INSERT INTO scan_quota_counters (scope, window_start, key, count)
+                 VALUES ($1, $2, $3, 1)
+                 ON CONFLICT (scope, window_start, key) DO UPDATE SET count = scan_quota_counters.count + 1`,
+                [scope, quotaWindow.windowStart, key],
+              );
+            if (job.clientScopeHash) await increment("client", job.clientScopeHash);
+            await increment("origin", originKey);
+            // Bounded cleanup: only expired windows of the two keys touched by this creation.
+            if (job.clientScopeHash)
+              await client.query(
+                "DELETE FROM scan_quota_counters WHERE scope = 'client' AND key = $1 AND window_start < $2",
+                [job.clientScopeHash, quotaWindow.windowStart],
+              );
+            await client.query(
+              "DELETE FROM scan_quota_counters WHERE scope = 'origin' AND key = $1 AND window_start < $2",
+              [originKey, quotaWindow.windowStart],
+            );
+          }
+          return { status: "created", job: decodeJobRow(saved.rows[0]) };
+        }
         // At READ COMMITTED this new statement sees the winner after ON CONFLICT waited for it.
         const previous = await client.query<Record<string, unknown>>(
           "SELECT * FROM scan_jobs WHERE idempotency_key = $1 AND COALESCE(client_scope_hash, '') = $2",

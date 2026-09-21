@@ -123,6 +123,77 @@ Validare anche i riferimenti con htmlCollectionEvidenceSchema. Non aggiungere HT
 valori dei campi, token hidden o sorgenti inline alle prove. Conservare conteggi,
 troncamenti, limiti ed errori senza presentarli come copertura completa del sito.
 
+`html-contact-form@1.0.0` specializza ObservedEvidence con payload scalari in
+shared/contact-form-evidence.ts; validare anche i riferimenti con
+contactFormCollectionEvidenceSchema. Solo nomi di vocabolari chiusi: mai valori,
+nomi tecnici, label, email, azioni complete o chiavi CAPTCHA. Il catalogo 1.4.0 è
+il default risolto delle nuove richieste: cinque regole prudenti (quattro UE27/GB
+su reperibilità privacy presso moduli contact/support e revisione statica delle
+scelte marketing, più una baseline tecnica globale condivisa sulla configurazione
+di invio, senza duplicazioni geografiche). I cataloghi 1.0.0–1.3.0 restano ciechi
+al flusso; dispatcher esplicito senza fallback per versioni sconosciute; migrazione
+006 forward-only; lo schema dei report storici resta invariato.
+
+## Retention e cancellazione automatica
+
+La retention è un comando di manutenzione PostgreSQL separato
+(`pnpm --filter @site-compliance/database retention`), disabilitato per default e
+con dry-run a soli conteggi aggregati. Policy: `completed|partial` eliminati
+dopo 30 giorni, `failed` dopo 7, `queued|running` mai; contatori quota solo a
+fine finestra più margine; migration history mai toccata. Batch con
+`FOR UPDATE SKIP LOCKED`, selezione e cancellazione nella stessa transazione con
+ricontrollo di stato e cutoff sul clock PostgreSQL; sweep concorrenti sicuri.
+Cancellazione hard: report e idempotency record non recuperabili, GET → 404;
+nessuna archiviazione o legal hold. Log solo conteggi/durata/codici; pool chiuso
+ed uscita non-zero su errore. In produzione la retention è un requisito
+operativo schedulato esternamente: nessun processo periodico parte
+automaticamente da import/build/test.
+
+## Quote distribuite sulla creazione
+
+La creazione delle scansioni è limitata da tre quote atomiche nel repository
+(memory e PostgreSQL, stesso contratto): quota per client anonimo
+(`clientScopeHash`), quota per origine canonica (solo SHA-256 persistito) e limite
+globale dei job `queued|running`. Replay idempotente e conflitto 409 non consumano
+quote; solo la creazione effettiva consuma, nella stessa transazione del job
+(PG: advisory lock di creazione + clock SQL; memory: clock iniettato). Migrazione
+forward-only 007; nessun indirizzo IP raccolto o persistito. Quota superata →
+429 RFC 7807 con `Retry-After` intero e `Cache-Control: no-store`, senza rivelare
+quale quota; errore repository → 503 sanitizzato; nessun fallback permissivo.
+In produzione `SCAN_API_ENABLED=true` richiede `SCAN_RATE_LIMIT_ENABLED=true`
+(fail closed); il bypass è solo locale/test ed è rifiutato in produzione.
+Cancellare il cookie aggira soltanto la quota client: origine e limite globale
+restano attivi. Limiti conservativi documentati in `apps/web/.env.example`.
+
+## Scansione one-shot controllata
+
+Il comando locale `apps/worker` `one-shot` (entry `one-shot-entry.ts`, mai il daemon)
+esegue una sola scansione reale su opt-in espliciti `SCAN_ONE_SHOT=true` e
+`SCAN_NETWORK_ENABLED=true`, rifiutata in produzione. Destinazione HTTPS senza
+credenziali né query, con hostname in un'allowlist esatta in un file separato non
+committato; ogni redirect è rivalidato contro l'allowlist prima della connessione e
+tutte le protezioni SSRF restano attive. Limiti solo restringenti (3 pagine,
+10 richieste, 1 MiB/risposta, 3 MiB totali, 30 s, concorrenza 1) tramite
+`narrowScanLimits`; nessun file pubblicato è modificato e il trasporto non è
+duplicato né indebolito. `SCAN_ONE_SHOT_DRY_RUN=true` valida configurazione,
+allowlist e budget senza rete. Log solo job ID, fase, conteggi e codici sanitizzati;
+report persistito e valutato con il catalogo 1.4.0; cleanup garantito anche su errore.
+Non abilitare mai `SCAN_API_ENABLED`, il daemon di rete o l'one-shot senza richiesta
+esplicita e senza autorizzazione della destinazione.
+
+URL, sede legale e mercati sono dichiarazioni dell'utente e vanno sempre richiesti
+esplicitamente: tutti e tre obbligatori, nessun default, nessuna deduzione dal dominio o
+dal contenuto, nessun completamento dai mercati alla sede. L'elenco dei mercati è di
+codici paese separati da virgola oppure il solo token `worldwide`, con la semantica e le
+incompatibilità del contratto condiviso: una sede o dei mercati mancanti, vuoti o non
+validi falliscono prima di allowlist, DNS, pool e rete, e la submission validata e risolta
+è quella persistita e usata per applicabilità, idempotenza e report. Non dedurre mai la
+sede dal dominio e non eseguire ricerche accessorie — motori, WHOIS, registri, pagine
+pubbliche — per "correggere" o completare questi valori: se mancano o non convincono,
+l'azione corretta è chiedere all'utente che li dichiari, mai indovinarli. Il dry-run
+valida l'intera submission senza rete, pool o repository e mostra solo i codici dichiarati
+e un hostname redatto.
+
 ## Application layer e job
 
 Usare il subpath Node-only `scanner-core/application`, con repository, executor,

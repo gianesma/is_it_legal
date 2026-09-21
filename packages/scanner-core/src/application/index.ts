@@ -150,9 +150,15 @@ export function createScanApplication(dependencies: {
           attempt: 0,
         });
         const result = await repository.createJob(job);
-        return result.status === "conflict"
-          ? failure(publicScanError("idempotency_conflict", "waiting"))
-          : { ok: true, value: { job: result.job, reused: result.status === "existing" } };
+        if (result.status === "conflict")
+          return failure(publicScanError("idempotency_conflict", "waiting"));
+        if (result.status === "rate_limited")
+          return failure(
+            publicScanError("rate_limited", "waiting", {
+              retryAfterSeconds: result.retryAfterSeconds,
+            }),
+          );
+        return { ok: true, value: { job: result.job, reused: result.status === "existing" } };
       } catch (error) {
         return failure(
           publicScanError(

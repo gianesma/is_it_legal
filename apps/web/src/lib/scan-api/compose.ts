@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { parsePostgresEnv, parseWebEnv } from "@site-compliance/shared";
-import type { ScanRepository } from "@site-compliance/database";
+import { parseScanQuotaConfig } from "@site-compliance/database";
+import type { ScanQuotaConfig, ScanRepository } from "@site-compliance/database";
 import type { ScanApiApplication, ScanApiGate } from "./scan-api";
 
 /** A fully initialized shared entry: one pool and one repository per web process. */
@@ -71,10 +72,29 @@ export function createSharedScanApiComposition(deps: SharedScanApiDependencies) 
   };
 }
 
+/** Explicit configuration only: enabled quotas come from the validated web environment,
+ * the local/test bypass disables them and production refuses both mismatches upstream. */
+export function scanQuotaConfigFromEnv(input: unknown): ScanQuotaConfig {
+  const web = parseWebEnv(input);
+  if (!web.SCAN_RATE_LIMIT_ENABLED || web.SCAN_RATE_LIMIT_BYPASS)
+    return parseScanQuotaConfig({ enabled: false });
+  return parseScanQuotaConfig({
+    enabled: true,
+    limits: {
+      windowSeconds: web.SCAN_RATE_LIMIT_WINDOW_SECONDS,
+      clientPerWindow: web.SCAN_RATE_LIMIT_CLIENT_PER_WINDOW,
+      originPerWindow: web.SCAN_RATE_LIMIT_ORIGIN_PER_WINDOW,
+      globalActiveLimit: web.SCAN_RATE_LIMIT_GLOBAL_ACTIVE,
+      retryAfterSeconds: web.SCAN_RATE_LIMIT_RETRY_AFTER_SECONDS,
+    },
+  });
+}
+
 /** Real entry: dynamic imports keep pg out of the module graph; nothing connects at import time. */
 export function createRealScanApiEntry(env: () => unknown): () => Promise<ScanApiPoolEntry> {
   return async () => {
     const config = parsePostgresEnv(env());
+    const quotas = scanQuotaConfigFromEnv(env());
     const [{ createPostgresPool, createPostgresScanRepository }, applicationModule] =
       await Promise.all([
         import("@site-compliance/database/postgres"),
@@ -84,6 +104,7 @@ export function createRealScanApiEntry(env: () => unknown): () => Promise<ScanAp
     try {
       const repository: ScanRepository = createPostgresScanRepository(pool, {
         leaseMs: config.SCAN_LEASE_MS,
+        quotas,
       });
       const { createScanApplication, ScanExecutionError } = applicationModule;
       const application = createScanApplication({

@@ -17,7 +17,7 @@ describe("HTTP scan v1 schemas", () => {
   it("reuses canonical requests and supported catalog defaults", () => {
     expect(createScanBodyV1Schema.parse(body)).toEqual({
       request: { ...body, url: "https://example.com/" },
-      catalogVersion: "1.3.0",
+      catalogVersion: "1.4.0",
     });
     expect(createScanBodyV1Schema.parse({ ...body, catalogVersion: "1.0.0" }).catalogVersion).toBe(
       "1.0.0",
@@ -75,6 +75,53 @@ describe("HTTP scan v1 schemas", () => {
     );
     expect(scanIdV1Schema.safeParse("secret/path?token=value").success).toBe(false);
     expect(scanIdV1Schema.parse("scan_1-A")).toBe("scan_1-A");
+  });
+  it("locks the generic 429 problem with no quota detail", () => {
+    const problem = {
+      apiVersion: "v1",
+      type: "about:blank",
+      code: "rate_limited",
+      title: "Troppe richieste",
+      status: 429,
+      detail: "Troppe richieste. Riprova più tardi.",
+    };
+    expect(scanProblemV1Schema.safeParse(problem).success).toBe(true);
+    for (const extra of [
+      { detail: "origin quota exceeded" },
+      { code: "rate_limited_origin" },
+      { status: 500 },
+    ])
+      expect(scanProblemV1Schema.safeParse({ ...problem, ...extra }).success).toBe(false);
+    expect(
+      createScanResponseV1Schema.safeParse({
+        status: 429,
+        contentType: "application/problem+json",
+        body: problem,
+        retryAfterSeconds: 30,
+      }).success,
+    ).toBe(true);
+    // The Retry-After is mandatory for 429 and forbidden everywhere else.
+    expect(
+      createScanResponseV1Schema.safeParse({
+        status: 429,
+        contentType: "application/problem+json",
+        body: problem,
+      }).success,
+    ).toBe(false);
+    expect(
+      createScanResponseV1Schema.safeParse({
+        status: 409,
+        contentType: "application/problem+json",
+        body: {
+          ...problem,
+          code: "idempotency_conflict",
+          title: "Conflitto di idempotenza",
+          detail: "La chiave è già associata a una richiesta diversa.",
+          status: 409,
+        },
+        retryAfterSeconds: 30,
+      }).success,
+    ).toBe(false);
   });
   it("locks problem text and matching HTTP status without allowing diagnostics", () => {
     const problem = {

@@ -8,7 +8,11 @@ export { parseDatabaseEnv } from "@site-compliance/shared";
 export { RepositoryUnavailableError } from "./errors.js";
 
 export type CreateJobResult =
-  { status: "created" | "existing"; job: ManagedScanJob } | { status: "conflict" };
+  | { status: "created" | "existing"; job: ManagedScanJob }
+  | { status: "conflict" }
+  /** One of the creation quotas was exhausted; the scope is deliberately not revealed. */
+  | { status: "rate_limited"; retryAfterSeconds: number };
+export * from "./quotas.js";
 export interface ScanClaim {
   job: ManagedScanJob;
   token: string;

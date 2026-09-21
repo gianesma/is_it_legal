@@ -5,6 +5,8 @@ import {
   businessEvidenceSchema,
   CONSENT_COLLECTION_LIMITS as consentLimits,
   consentEvidenceSchema,
+  CONTACT_FORM_COLLECTION_LIMITS as contactLimits,
+  contactFormEvidenceSchema,
   HTML_COLLECTION_LIMITS as limits,
   htmlEvidenceSchema,
 } from "@site-compliance/shared";
@@ -16,6 +18,11 @@ import type {
   ConsentAction,
   ConsentEvidence,
   ConsentEvidenceData,
+  ContactFieldCategory,
+  ContactFormEvidence,
+  ContactFormEvidenceData,
+  ContactFormSource,
+  ContactPolicySource,
   HtmlEvidence,
   HtmlEvidenceData,
   ObservedEvidence,
@@ -37,6 +44,15 @@ import {
 } from "./business.js";
 import { candidateForLink } from "./candidates.js";
 import type { CandidateLabel } from "./candidates.js";
+import {
+  CONTACT_FORM_ATTRIBUTES,
+  antiAutomationSignals,
+  ariaAssociationOf,
+  contactCheckboxPurpose,
+  contactFieldCategory,
+  contactFormPurpose,
+  hasAutocompleteHint,
+} from "./contact-form.js";
 import {
   CONSENT_HINT_ELEMENTS,
   consentActionForLabel,
@@ -78,6 +94,8 @@ export interface ParsedHtmlPage {
   consent: ConsentEvidence[];
   /** Additive `html-business` records; presence-only observations, no locked consumer reads them. */
   business: BusinessEvidence[];
+  /** Additive `html-contact-form` records; categorized observations, no locked consumer reads them. */
+  contactForm: ContactFormEvidence[];
   page: HtmlEvidence;
   discovered: DiscoveredPage[];
   formActions: SecureHttpUrl[];
@@ -336,6 +354,30 @@ export function makeBusinessEvidence(
       "Static business-signal observation or candidate only; no legal assessment, no registry lookup and no proof of company identity, ownership or authenticity.",
     collectionMethod: "automatic",
     collector: { id: "html-business", version: "1.0.0" },
+    data,
+  });
+}
+/**
+ * The additive contact-form stream: same page context, separate collector identity, so nothing the
+ * published catalog validates is extended. Categories, booleans, counts and closed-vocabulary names
+ * only; an observed field, a static `checked` attribute or an apparent purpose is never a consent.
+ */
+export function makeContactFormEvidence(
+  context: HtmlPageContext,
+  suffix: string,
+  data: ContactFormEvidenceData,
+  kind: ObservedEvidence["kind"] = "form",
+): ContactFormEvidence {
+  return contactFormEvidenceSchema.parse({
+    id: `${context.pageId}:${suffix}`,
+    scanJobId: context.scanJobId,
+    kind,
+    sourceUrl: redactHtmlUrl(context.requestedUrl),
+    observedAt: context.observedAt,
+    observation:
+      "Static contact-form markup observation only; no form is submitted, no JavaScript is executed, no label, name, value or message text is retained and an observed checkbox is never a valid consent.",
+    collectionMethod: "automatic",
+    collector: { id: "html-contact-form", version: "1.0.0" },
     data,
   });
 }
@@ -671,6 +713,7 @@ export function parseHtmlDocument(
   const evidence: HtmlEvidence[] = [];
   const consentRecords: ConsentEvidence[] = [];
   const businessRecords: BusinessEvidence[] = [];
+  const contactFormRecords: ContactFormEvidence[] = [];
   const discovered: DiscoveredPage[] = [];
   const formActions: SecureHttpUrl[] = [];
   const finish = (
@@ -684,6 +727,7 @@ export function parseHtmlDocument(
       evidence: [pageRecord, ...evidence],
       consent: consentRecords,
       business: businessRecords,
+      contactForm: contactFormRecords,
       page: pageRecord,
       discovered,
       formActions,
@@ -905,6 +949,15 @@ export function parseHtmlDocument(
       a.ordinal - b.ordinal,
   );
   const linkReferences = new Map<Tree.Element, string>();
+  const linkRecords: {
+    id: string;
+    node: Tree.Element;
+    candidate: DocumentCandidate | null;
+    url: string;
+    relation: "internal" | "external";
+    terms: string[];
+    sources: ContactPolicySource[];
+  }[] = [];
   for (const link of links.slice(0, limits.links)) {
     page.truncated ||= link.textTruncated;
     const internal = new URL(link.url).origin === context.scanOrigin;
@@ -952,6 +1005,16 @@ export function parseHtmlDocument(
     evidence.push(record);
     linkReferences.set(link.node, record.id);
     const candidateMatch = candidateForLink(link.labels, link.url);
+    // Provenance of the additive contact-form stream only: the locked link record is never widened.
+    linkRecords.push({
+      id: record.id,
+      node: link.node,
+      candidate: candidateMatch.candidate,
+      url: redactedUrl,
+      relation: internal ? "internal" : "external",
+      terms: candidateMatch.terms,
+      sources: candidateMatch.matchedSources,
+    });
     if (candidateMatch.candidate === "cookie") {
       cookieCandidatesObserved++;
       if (cookieCandidatesRetained >= consentLimits.cookieCandidates) consentTruncated = true;
@@ -1010,8 +1073,48 @@ export function parseHtmlDocument(
     ["input", "textarea", "select", "button"].includes(element.tagName),
   );
   page.formsObserved = forms.length;
-  for (const form of forms.slice(0, limits.forms)) {
+  const retainedForms = forms.slice(0, limits.forms);
+  let contactFormTruncated = false;
+  let contactFieldsObserved = 0;
+  let contactFieldsRetained = 0;
+  let checkboxesObserved = 0;
+  let checkboxesRetained = 0;
+  const contactFormSources = new Set<ContactFormSource>();
+  const formPolicyLinkIds = new Set<string>();
+  /**
+   * Anti-automation hints, read transiently in a single pass: only the generic category names
+   * survive into evidence, never a vendor, a key, a resource URL or a control value.
+   */
+  const antiAutomationByForm = new Map<Tree.Element, string[]>();
+  {
+    const scopedForms = new Set(retainedForms);
+    const signals = new Map<Tree.Element, Set<string>>();
+    for (const element of elements) {
+      const owner = element.tagName === "form" ? element : ancestor(element, "form");
+      if (!owner || !scopedForms.has(owner)) continue;
+      const values = [
+        ...CONTACT_FORM_ATTRIBUTES.map((name) => attr(element, name) ?? ""),
+        element.tagName === "script" || element.tagName === "iframe"
+          ? (attr(element, "src") ?? "")
+          : "",
+      ];
+      for (const value of values)
+        for (const signal of antiAutomationSignals(value)) {
+          const found = signals.get(owner) ?? new Set<string>();
+          found.add(signal);
+          signals.set(owner, found);
+        }
+    }
+    for (const [owner, found] of signals)
+      antiAutomationByForm.set(
+        owner,
+        [...found].sort(stableCompare).slice(0, contactLimits.antiAutomationSignals),
+      );
+  }
+  for (const form of retainedForms) {
     const id = `${context.pageId}:form:${page.formsRetained++}`;
+    // The additive stream never reuses a locked evidence id: its ordinals are its own.
+    const contactSuffix = `contact:form:${page.formsRetained - 1}`;
     const formId = attr(form, "id");
     const fields = controls.filter((field) =>
       attr(field, "form") !== undefined
@@ -1024,9 +1127,19 @@ export function parseHtmlDocument(
     );
     const types = (field: Tree.Element) =>
       field.tagName === "input" ? (attr(field, "type") ?? "text").toLowerCase() : field.tagName;
+    // A submit control declares the form's purpose; it is not a data field of its own.
+    const submitLike = (field: Tree.Element) =>
+      field.tagName === "button" ||
+      (field.tagName === "input" && ["submit", "image"].includes(types(field)));
     const retained = fields
       .filter((field) => types(field) !== "hidden")
       .slice(0, limits.fieldsPerForm);
+    const pending: { suffix: string; data: ContactFormEvidenceData }[] = [];
+    const fieldCategories: ContactFieldCategory[] = [];
+    let dataFieldIndex = 0;
+    let requiredDataFields = 0;
+    let autocompleteDataFields = 0;
+    let retainedCheckboxes = 0;
     const action = attr(form, "action")?.trim()
       ? resolveHtmlUrl(attr(form, "action") ?? "", baseUrl)
       : document.finalUrl.href;
@@ -1061,6 +1174,15 @@ export function parseHtmlDocument(
     const hiddenFields = fields.filter((field) => types(field) === "hidden").length;
     const truncated = fields.length - hiddenFields > retained.length;
     page.truncated ||= truncated;
+    const antiAutomation = antiAutomationByForm.get(form) ?? [];
+    const submitLabels = retained
+      .filter(
+        (field) =>
+          field.tagName === "button" ||
+          (field.tagName === "input" && ["submit", "image"].includes(types(field))),
+      )
+      .map((field) => controlLabel(field)?.raw ?? "")
+      .join(" ");
     evidence.push(
       makeHtmlEvidence(
         context,
@@ -1165,9 +1287,158 @@ export function parseHtmlDocument(
           "form",
         ),
       );
+      // Additive contact-form stream: derived in the same traversal from the same values, so no
+      // second DOM pass, no duplicated field discovery and no change to the locked records above.
+      // The label the locked record already resolved is read transiently for classification only:
+      // a wrapping `<label>` carries its text outside the control, where no attribute is visible.
+      const rawLabel = label ? textOf(label).raw : (controlLabel(field)?.raw ?? "");
+      if (type === "checkbox" || type === "radio") {
+        if (retainedCheckboxes >= contactLimits.checkboxesPerForm) contactFormTruncated = true;
+        else {
+          const purpose = contactCheckboxPurpose({
+            label: rawLabel,
+            identifier: [attr(field, "id"), attr(field, "class"), attr(field, "name")]
+              .filter((value): value is string => Boolean(value))
+              .join(" "),
+          });
+          for (const source of purpose.sources) contactFormSources.add(source);
+          pending.push({
+            suffix: `${contactSuffix}:checkbox:${retainedCheckboxes++}`,
+            data: {
+              recordType: "contact_checkbox",
+              pageEvidenceId: context.pageId,
+              formEvidenceId: id,
+              element: type === "radio" ? "radio" : "checkbox",
+              required: attr(field, "required") !== undefined,
+              checkedStatically: attr(field, "checked") !== undefined,
+              purpose: purpose.purpose,
+              matchedPurposes: purpose.purposes.join(","),
+              combinedPurposes: purpose.purposes.length > 1,
+              sources: purpose.sources.join(","),
+            },
+          });
+        }
+      } else if (!submitLike(field)) {
+        const autocomplete = attr(field, "autocomplete");
+        const category = contactFieldCategory({
+          fieldType,
+          safeName: safeFieldName(attr(field, "name")),
+          autocomplete: autocomplete ?? null,
+          label: rawLabel,
+        });
+        fieldCategories.push(category.category);
+        for (const source of category.sources) contactFormSources.add(source);
+        if (attr(field, "required") !== undefined) requiredDataFields++;
+        if (hasAutocompleteHint(autocomplete)) autocompleteDataFields++;
+        pending.push({
+          suffix: `${contactSuffix}:field:${dataFieldIndex++}`,
+          data: {
+            recordType: "contact_field",
+            pageEvidenceId: context.pageId,
+            formEvidenceId: id,
+            category: category.category,
+            required: attr(field, "required") !== undefined,
+            hasAutocomplete: hasAutocompleteHint(autocomplete),
+            labelAssociation,
+            ariaAssociation: ariaAssociationOf({
+              ariaLabel: attr(field, "aria-label"),
+              ariaLabelledby: attr(field, "aria-labelledby"),
+            }),
+            sources: category.sources.join(","),
+          },
+        });
+      }
     }
+    for (const linkId of nearbyLinks) formPolicyLinkIds.add(linkId);
+    // The classification is computed after the fields are observed, so an observed message or
+    // address field counts as a declared signal and never as an inference from page text.
+    const purpose = contactFormPurpose(
+      {
+        actionPath: action ? new URL(action).pathname : "",
+        identifier: [attr(form, "id"), attr(form, "class"), attr(form, "name")]
+          .filter((value): value is string => Boolean(value))
+          .join(" "),
+        submitLabels,
+        hasMessageField: fieldCategories.includes("message"),
+        hasEmailField: fieldCategories.includes("email"),
+      },
+      fields.some((field) => types(field) === "password"),
+    );
+    for (const source of purpose.sources) contactFormSources.add(source);
+    const choiceFields = retained.filter((field) =>
+      ["checkbox", "radio"].includes(types(field)),
+    ).length;
+    checkboxesObserved += choiceFields;
+    checkboxesRetained += retainedCheckboxes;
+    contactFieldsObserved += fields.length;
+    contactFieldsRetained += retained.length;
+    contactFormRecords.push(
+      makeContactFormEvidence(context, contactSuffix, {
+        recordType: "contact_form",
+        pageEvidenceId: context.pageId,
+        formEvidenceId: id,
+        classification: purpose.classification,
+        exclusion: purpose.exclusion,
+        method,
+        actionRelation: action
+          ? new URL(action).origin === context.scanOrigin
+            ? "same_origin"
+            : "external"
+          : "absent",
+        fieldsObserved: fields.length,
+        fieldsRetained: retained.length,
+        requiredFields: requiredDataFields,
+        autocompleteFields: autocompleteDataFields,
+        antiAutomation: antiAutomation.join(","),
+        checkboxesObserved: choiceFields,
+        checkboxesRetained: retainedCheckboxes,
+        matchedTerms: purpose.terms.join(", "),
+        sources: purpose.sources.join(","),
+        truncated,
+      }),
+    );
+    for (const item of pending)
+      contactFormRecords.push(makeContactFormEvidence(context, item.suffix, item.data));
   }
   if (forms.length > limits.forms) page.truncated = true;
+
+  /**
+   * Privacy Policy and terms references observed on this page, whether they sit inside a retained
+   * form or elsewhere on the page. The locked link record is reused by id, the target is never
+   * followed and the full action URL, its query and its fragment are never retained here.
+   */
+  let policyReferencesObserved = 0;
+  let policyReferencesRetained = 0;
+  if (retainedForms.length)
+    for (const link of linkRecords) {
+      const kind =
+        link.candidate === "privacy"
+          ? "privacy_policy"
+          : link.candidate === "terms"
+            ? "terms"
+            : null;
+      if (kind === null) continue;
+      policyReferencesObserved++;
+      if (policyReferencesRetained >= contactLimits.policyReferences) {
+        contactFormTruncated = true;
+        continue;
+      }
+      // The provenance of a reference stays on its own record: the page summary vocabulary is the
+      // contact-form one, and the two closed lists are deliberately never mixed.
+      contactFormRecords.push(
+        makeContactFormEvidence(context, `contact:reference:${policyReferencesRetained++}`, {
+          recordType: "contact_policy_reference",
+          pageEvidenceId: context.pageId,
+          linkEvidenceId: link.id,
+          url: link.url,
+          relation: link.relation,
+          kind,
+          location: formPolicyLinkIds.has(link.id) ? "form" : "page",
+          matchedTerms: link.terms.join(", "),
+          sources: link.sources.join(","),
+        }),
+      );
+    }
 
   for (const text of texts) {
     if (
@@ -1333,6 +1604,26 @@ export function parseHtmlDocument(
     }),
   );
   page.truncated ||= businessTruncated;
+  // The per-page summary of the additive stream. It declares its own truncation and completeness
+  // without touching the locked page record: a stream-specific limit never rewrites published
+  // semantics, and `complete` here describes this collection, not the real site.
+  contactFormRecords.unshift(
+    makeContactFormEvidence(context, "contact", {
+      recordType: "contact_form_page",
+      pageEvidenceId: context.pageId,
+      formsObserved: page.formsObserved,
+      formsRetained: page.formsRetained,
+      fieldsObserved: contactFieldsObserved,
+      fieldsRetained: contactFieldsRetained,
+      checkboxesObserved,
+      checkboxesRetained,
+      policyReferencesObserved,
+      policyReferencesRetained,
+      sources: [...contactFormSources].sort(stableCompare).join(","),
+      truncated: contactFormTruncated,
+      coverage: contactFormTruncated ? "partial" : "complete",
+    }),
+  );
   return finish(
     page.truncated
       ? "collection_truncated"

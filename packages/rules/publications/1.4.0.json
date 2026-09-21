@@ -1,0 +1,13 @@
+{
+  "catalogVersion": "1.4.0",
+  "engineVersion": "1.0.0",
+  "registryVersion": "1.0.0",
+  "sha256": "1cf474720afa386136286a84b7bff2cfbda81a9242ce5e00ae22cec57fed2b31",
+  "files": [
+    "packages/shared/src/contact-form-evidence.ts",
+    "packages/rules/src/contact-form.ts",
+    "packages/rules/src/contact-form-evaluation.ts",
+    "packages/scanner-core/src/contact-form/index.ts",
+    "packages/scanner-core/src/contact-form/evaluate.ts"
+  ]
+}

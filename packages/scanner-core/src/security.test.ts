@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_SCAN_LIMITS, validateDestination, validateRedirect } from "./security.js";
+import {
+  DEFAULT_SCAN_LIMITS,
+  narrowScanLimits,
+  validateDestination,
+  validateRedirect,
+} from "./security.js";
 
 describe("DNS and redirect preflight (no network)", () => {
   it.each(
@@ -53,5 +58,34 @@ describe("DNS and redirect preflight (no network)", () => {
       validateRedirect("https://example.com", "/next", DEFAULT_SCAN_LIMITS.maxRedirects, resolve),
     ).rejects.toThrow("Redirect limit");
     expect(resolve).not.toHaveBeenCalled();
+  });
+});
+
+describe("narrowing-only scan limits", () => {
+  it("returns the frozen defaults when no limits are supplied", () => {
+    expect(narrowScanLimits(undefined)).toBe(DEFAULT_SCAN_LIMITS);
+  });
+  it("accepts only positive integers at most the published default", () => {
+    expect(narrowScanLimits({ maxPages: 3, maxRequests: 10, scanTimeoutMs: 30_000 })).toMatchObject(
+      { maxPages: 3, maxRequests: 10, scanTimeoutMs: 30_000 },
+    );
+    for (const invalid of [
+      { maxPages: 11 },
+      { maxRequests: 51 },
+      { maxResponseBytes: 0 },
+      { scanTimeoutMs: -1 },
+      { maxPages: 1.5 },
+      { unknown: 1 },
+      null,
+      "limits",
+      [3],
+    ])
+      expect(() => narrowScanLimits(invalid)).toThrow("Invalid scan limits");
+  });
+  it("never returns a budget larger than the published default", () => {
+    const narrowed = narrowScanLimits({ maxResponseBytes: 1 });
+    expect(narrowed.maxResponseBytes).toBe(1);
+    expect(narrowed.maxTotalResponseBytes).toBe(DEFAULT_SCAN_LIMITS.maxTotalResponseBytes);
+    expect(narrowed).not.toBe(DEFAULT_SCAN_LIMITS);
   });
 });

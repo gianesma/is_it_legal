@@ -41,7 +41,12 @@ export interface ScanApiHandlerOptions {
   secureCookie(): boolean;
 }
 
-type HttpDescription = { status: number; contentType: string; body: unknown };
+type HttpDescription = {
+  status: number;
+  contentType: string;
+  body: unknown;
+  retryAfterSeconds?: number | undefined;
+};
 
 function jsonResponse(description: HttpDescription, setCookie?: string): Response {
   const headers: Record<string, string> = {
@@ -49,6 +54,9 @@ function jsonResponse(description: HttpDescription, setCookie?: string): Respons
     "Cache-Control": "no-store",
   };
   if (setCookie !== undefined) headers["Set-Cookie"] = setCookie;
+  // Integer seconds only, attached to the 429 rate-limit response and nothing else.
+  if (description.retryAfterSeconds !== undefined)
+    headers["Retry-After"] = String(description.retryAfterSeconds);
   return new Response(JSON.stringify(description.body), { status: description.status, headers });
 }
 

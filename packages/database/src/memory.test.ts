@@ -134,7 +134,8 @@ describe("single-instance atomic memory repository", () => {
     const input = job();
     const created = await repository.createJob(input);
     input.request.operatorCountry = "GB";
-    if (created.status === "conflict") throw new Error("Unexpected conflict");
+    if (created.status !== "created" && created.status !== "existing")
+      throw new Error("Unexpected repository result");
     created.job.request.operatorCountry = "US";
     const found = await repository.findJob("one");
     if (!found) throw new Error("Missing job");

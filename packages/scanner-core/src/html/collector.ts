@@ -1,5 +1,5 @@
 import {
-  businessCollectionEvidenceSchema,
+  contactFormCollectionEvidenceSchema,
   HTML_COLLECTION_LIMITS,
   observedEvidenceSchema,
   scanJobSchema,
@@ -7,6 +7,7 @@ import {
 import type { ObservedEvidence } from "@site-compliance/shared";
 import type { EvidenceCollector } from "../index.js";
 import { DEFAULT_SCAN_LIMITS } from "../security.js";
+import type { ScanLimits } from "../security.js";
 import {
   createSecureHttpTransport,
   SecureHttpUrl,
@@ -22,6 +23,8 @@ export interface HtmlCollectorDependencies {
   clock: () => string;
   /** Trusted composition seam. Production supplies only a single secure transport session per job. */
   transport?: SecureHttpTransport;
+  /** Narrowing-only page budget; the default transport session reuses the same limits. */
+  limits?: ScanLimits;
 }
 const limitations = [
   "Static HTML only: no JavaScript, CSS, subresources, cookies or form submissions; no legal assessment.",
@@ -30,6 +33,7 @@ const limitations = [
   "Consent containers and controls are static markup hints, not runtime behaviour: a banner or a choice observed here proves neither valid consent nor a violation, and a static absence proves nothing.",
   "Inline scripts are never inspected and the transport retains no cookie header, so CMP hints come from external resource URLs only and no Set-Cookie presence or count is collected.",
   "Business signals are presence-only static observations: a legal notice, identifier, address or contact observed here proves neither company identity, ownership nor authenticity, no registry lookup or online validation is performed, and an incomplete collection never implies absence.",
+  "Contact-form records are static markup observations: no form is submitted and no JavaScript is executed, a statically checked control or a nearby privacy link is never a valid consent, an observed classification is an apparent purpose and never a verdict, and an incomplete collection never proves the absence of a form.",
 ];
 
 export function createStaticHtmlCollector(
@@ -38,7 +42,8 @@ export function createStaticHtmlCollector(
   return {
     async collect(input, signal) {
       const job = scanJobSchema.parse(input);
-      const transport = dependencies.transport ?? createSecureHttpTransport();
+      const transport = dependencies.transport ?? createSecureHttpTransport(dependencies.limits);
+      const pageLimit = (dependencies.limits ?? DEFAULT_SCAN_LIMITS).maxPages;
       const first = SecureHttpUrl.parse(job.request.url).href;
       const prefix = `html:${sha256(job.id).slice(0, 20)}`;
       const evidence: ObservedEvidence[] = [];
@@ -70,7 +75,7 @@ export function createStaticHtmlCollector(
           }
         }
       };
-      while (queue.size && attempted < DEFAULT_SCAN_LIMITS.maxPages) {
+      while (queue.size && attempted < pageLimit) {
         if (signal.aborted) {
           partial = true;
           reason = "cancelled";
@@ -161,7 +166,12 @@ export function createStaticHtmlCollector(
           scanOrigin ??= new URL(finalHref).origin;
           visited.add(finalHref);
           queue.delete(finalHref);
-          evidence.push(...parsed.evidence, ...parsed.consent, ...parsed.business);
+          evidence.push(
+            ...parsed.evidence,
+            ...parsed.consent,
+            ...parsed.business,
+            ...parsed.contactForm,
+          );
           for (const action of parsed.formActions) {
             formActions.add(action.href);
             queue.delete(action.href);
@@ -193,7 +203,7 @@ export function createStaticHtmlCollector(
             break;
         }
       }
-      if (queue.size && attempted >= DEFAULT_SCAN_LIMITS.maxPages) {
+      if (queue.size && attempted >= pageLimit) {
         partial = true;
         reason = "page_limit";
       }
@@ -223,7 +233,7 @@ export function createStaticHtmlCollector(
         }),
       );
       return {
-        evidence: businessCollectionEvidenceSchema.parse(evidence),
+        evidence: contactFormCollectionEvidenceSchema.parse(evidence),
         coverage: "partial",
         limitations: [
           ...limitations,
