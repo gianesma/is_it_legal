@@ -1,0 +1,34 @@
+{
+  "title": "Neo-Brutalist — Verifica concreta",
+  "status": "blocked_insufficient_superdesign_credits",
+  "draftCreated": false,
+  "projectId": "d4637ae1-1964-4000-8443-4939e8a7a7a5",
+  "parentDraftId": "0af68a19-91d3-4fc0-adb4-4e0488627fcd",
+  "parentVersion": 2,
+  "mode": "branch",
+  "requestedCount": 1,
+  "model": "gpt-5.6-sol",
+  "designSystemPath": ".superdesign/directions/neo-brutalist.md",
+  "fontsPath": ".superdesign/directions/neo-fonts.css",
+  "fontRenderingVerified": false,
+  "fonts": [
+    {
+      "family": "Cabinet Grotesk",
+      "assetKey": ".superdesign-assets-fonts-cabinet-grotesk-variable.woff2",
+      "url": "https://vgbujcuwptvheqijyjbe.supabase.co/storage/v1/object/public/hmac-uploads/projects/d4637ae1-1964-4000-8443-4939e8a7a7a5/brand-assets/.superdesign-assets-fonts-cabinet-grotesk-variable.woff2/cabinet-grotesk-variable.woff2",
+      "sourcePath": ".superdesign/assets/fonts/cabinet-grotesk-variable.woff2",
+      "sha256": "8d5d1213c3913508dcf8b2c76c8c0a91a559529736fab33ad89a5c7030a1d8d9",
+      "weights": "100 900",
+      "source": "Official Fontshare variable WOFF2"
+    },
+    {
+      "family": "Satoshi",
+      "assetKey": ".superdesign-assets-fonts-satoshi-variable.woff2",
+      "url": "https://vgbujcuwptvheqijyjbe.supabase.co/storage/v1/object/public/hmac-uploads/projects/d4637ae1-1964-4000-8443-4939e8a7a7a5/brand-assets/.superdesign-assets-fonts-satoshi-variable.woff2/satoshi-variable.woff2",
+      "sourcePath": ".superdesign/assets/fonts/satoshi-variable.woff2",
+      "sha256": "e739aff9b4d02c264341d6d4872edcda28e79373aeda936f659566a1cd3eb47f",
+      "weights": "300 900",
+      "source": "Official Fontshare variable WOFF2"
+    }
+  ]
+}

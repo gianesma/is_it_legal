@@ -1,0 +1,39 @@
+{
+  "scope": "Structural HTML inspection only; rendered review remains on the canvas",
+  "authentication": "Personal team authenticated",
+  "generationCount": 3,
+  "alternativeCount": 2,
+  "productionChanged": false,
+  "drafts": {
+    "0af68a19-91d3-4fc0-adb4-4e0488627fcd": {
+      "version": 2,
+      "sourceRenderedCorrection": true,
+      "inter": true,
+      "exactLogo": true,
+      "stateSelector": true,
+      "marketSearch": true,
+      "partialWarning": true,
+      "staticAbsenceCategory": true
+    },
+    "0abfe875-93f1-420c-aa89-bf71e5a23ef3": {
+      "version": 1,
+      "inter": true,
+      "exactLogoOccurrences": 2,
+      "worldwideWarning": true,
+      "partialWarning": true,
+      "staticAbsenceCategory": true,
+      "printAction": true,
+      "jsonDownload": true
+    },
+    "b1f77d10-3a65-4d34-aa9b-373ffdff1539": {
+      "version": 1,
+      "inter": true,
+      "exactLogoOccurrences": 2,
+      "worldwideWarning": true,
+      "partialWarning": true,
+      "staticAbsenceCategory": true,
+      "printAction": true,
+      "jsonDownload": true
+    }
+  }
+}

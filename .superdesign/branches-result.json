@@ -1,0 +1,20 @@
+{
+  "drafts": {
+    "0abfe875-93f1-420c-aa89-bf71e5a23ef3": {
+      "title": "Dossier aperto",
+      "visualDirection": "Warm paper and forest green; spacious asymmetric dossier; Inter",
+      "parentDraftId": "0af68a19-91d3-4fc0-adb4-4e0488627fcd",
+      "previewUrl": "https://p.superdesign.dev/draft/0abfe875-93f1-420c-aa89-bf71e5a23ef3",
+      "model": "gpt-5.6-sol",
+      "currentVersion": 1
+    },
+    "b1f77d10-3a65-4d34-aa9b-373ffdff1539": {
+      "title": "Osservatorio",
+      "visualDirection": "Deep blue-slate workspace with pale chartreuse actions; compact findings/detail arrangement; Inter",
+      "parentDraftId": "0af68a19-91d3-4fc0-adb4-4e0488627fcd",
+      "previewUrl": "https://p.superdesign.dev/draft/b1f77d10-3a65-4d34-aa9b-373ffdff1539",
+      "model": "gpt-5.6-sol",
+      "currentVersion": 1
+    }
+  }
+}

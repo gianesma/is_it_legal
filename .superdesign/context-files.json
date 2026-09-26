@@ -1,0 +1,13 @@
+[
+  ".superdesign/design-system.md",
+  ".superdesign/context/product-states.md",
+  ".superdesign/init/theme.md",
+  "apps/web/src/app/page.tsx",
+  "apps/web/src/app/layout.tsx",
+  "apps/web/src/app/globals.css",
+  "packages/ui/src/index.tsx",
+  "apps/web/src/lib/scan-ui/market-selector.tsx",
+  "apps/web/src/lib/scan-ui/report-presenter.tsx",
+  "apps/web/src/lib/scan-ui/countries.ts",
+  "apps/web/src/lib/scan-ui/report-i18n.ts"
+]

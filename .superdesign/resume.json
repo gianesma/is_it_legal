@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "targets": {
+    "/": {
+      "targetKind": "existing-ui",
+      "projectId": "d4637ae1-1964-4000-8443-4939e8a7a7a5",
+      "canvasUrl": "https://superdesign.dev/teams/532be441-0bcc-43e5-848e-290d467ccabb/projects/d4637ae1-1964-4000-8443-4939e8a7a7a5",
+      "baselineDraftId": "0af68a19-91d3-4fc0-adb4-4e0488627fcd",
+      "activeDraftId": "0af68a19-91d3-4fc0-adb4-4e0488627fcd",
+      "designSystemPath": ".superdesign/design-system.md",
+      "referenceIds": [".superdesign-assets-brand-glyph.svg"],
+      "brandAssets": {
+        "logo": {
+          "assetKey": ".superdesign-assets-brand-glyph.svg",
+          "url": "https://vgbujcuwptvheqijyjbe.supabase.co/storage/v1/object/public/hmac-uploads/projects/d4637ae1-1964-4000-8443-4939e8a7a7a5/brand-assets/.superdesign-assets-brand-glyph.svg/brand-glyph.svg",
+          "sourcePath": ".superdesign/assets/brand-glyph.svg"
+        }
+      },
+      "contextFiles": [
+        ".superdesign/design-system.md",
+        ".superdesign/context/product-states.md",
+        ".superdesign/init/theme.md",
+        "apps/web/src/app/page.tsx",
+        "apps/web/src/app/layout.tsx",
+        "apps/web/src/app/globals.css",
+        "packages/ui/src/index.tsx",
+        "apps/web/src/lib/scan-ui/market-selector.tsx",
+        "apps/web/src/lib/scan-ui/report-presenter.tsx",
+        "apps/web/src/lib/scan-ui/countries.ts",
+        "apps/web/src/lib/scan-ui/report-i18n.ts"
+      ],
+      "fingerprints": {
+        ".superdesign/design-system.md": "9e6391f24a57c49c6511c16b264ff206f695c6a1d25342fe1c79f73d77520c17",
+        ".superdesign/context/product-states.md": "2e44f4f87646e7ac1f56b9882a630256ce863aeb8d95a7ec8b2456f2bbfb788c",
+        ".superdesign/init/theme.md": "a23ebd2c80583b74907e6e50266c14c8f31a410dd54234f4a96daf82fe54f522",
+        "apps/web/src/app/page.tsx": "2e10f4f4aff619623e3b695d55e5db3563b5dc9bc9effe89b882b589ef39a9a3",
+        "apps/web/src/app/layout.tsx": "3ad9c6f8a252583789e0639bc69bb17119cfa311bb14414f3d55dd7752e87b05",
+        "apps/web/src/app/globals.css": "dd7588d81fb70a0338c7210bdf1a0c5c5900fddd4981b08358f078a2f0d7b1d1",
+        "packages/ui/src/index.tsx": "7684201c85608260d5ccf75dc93e85db5e111049a3d98226607b4c3eae25f680",
+        "apps/web/src/lib/scan-ui/market-selector.tsx": "85986c4b11b8232f0fd029b1bfd5d0f5a4de037b7fe10ea6ab40f41106488f2c",
+        "apps/web/src/lib/scan-ui/report-presenter.tsx": "a7427b1785280c461e645dc390f79b07bbee739546f6a7b6a7ea9d46cd957330",
+        "apps/web/src/lib/scan-ui/countries.ts": "309ba5db04695683a695e88d56389a076f01edbd52ede7b7734ad498dc7ca2de",
+        "apps/web/src/lib/scan-ui/report-i18n.ts": "4d9cc774db8334a935cdbe12f26ec5353301af862d1fc6b79a8e1d60a11d532d"
+      },
+      "components": [
+        {
+          "name": "CurrentPillHeader",
+          "id": "11a7d23e-49db-4560-a0b3-dcddac9ebd8b",
+          "sourcePath": "packages/ui/src/index.tsx",
+          "logoAssetKey": ".superdesign-assets-brand-glyph.svg"
+        },
+        {
+          "name": "CurrentFooter",
+          "id": "c83fc99a-a873-41af-8a47-3ebaf93e2203",
+          "sourcePath": "apps/web/src/app/page.tsx"
+        }
+      ],
+      "model": "gpt-5.6-sol",
+      "drafts": {
+        "0af68a19-91d3-4fc0-adb4-4e0488627fcd": {
+          "title": "site-compliance-scanner — Baseline Reproduction",
+          "visualDirection": "Faithful current Modern Product UI reproduction; Inter; source-grounded multi-state prototype",
+          "previewUrl": "https://p.superdesign.dev/draft/0af68a19-91d3-4fc0-adb4-4e0488627fcd",
+          "model": "gpt-5.6-sol",
+          "currentVersion": 2,
+          "correction": "Source-rendered HTML imported into the same draft to restore exact production content, selectors and report semantics without another generation."
+        },
+        "0abfe875-93f1-420c-aa89-bf71e5a23ef3": {
+          "title": "Dossier aperto",
+          "visualDirection": "Warm paper and forest green; spacious asymmetric dossier; Inter",
+          "parentDraftId": "0af68a19-91d3-4fc0-adb4-4e0488627fcd",
+          "previewUrl": "https://p.superdesign.dev/draft/0abfe875-93f1-420c-aa89-bf71e5a23ef3",
+          "model": "gpt-5.6-sol",
+          "currentVersion": 1
+        },
+        "b1f77d10-3a65-4d34-aa9b-373ffdff1539": {
+          "title": "Osservatorio",
+          "visualDirection": "Deep blue-slate workspace with pale chartreuse actions; compact findings/detail arrangement; Inter",
+          "parentDraftId": "0af68a19-91d3-4fc0-adb4-4e0488627fcd",
+          "previewUrl": "https://p.superdesign.dev/draft/b1f77d10-3a65-4d34-aa9b-373ffdff1539",
+          "model": "gpt-5.6-sol",
+          "currentVersion": 1
+        }
+      },
+      "updatedAt": "2026-09-26T10:52:32.091Z",
+      "pendingExplorations": {
+        "neo-brutalist": {
+          "title": "Neo-Brutalist — Verifica concreta",
+          "status": "blocked_insufficient_superdesign_credits",
+          "draftCreated": false,
+          "projectId": "d4637ae1-1964-4000-8443-4939e8a7a7a5",
+          "parentDraftId": "0af68a19-91d3-4fc0-adb4-4e0488627fcd",
+          "parentVersion": 2,
+          "mode": "branch",
+          "requestedCount": 1,
+          "model": "gpt-5.6-sol",
+          "designSystemPath": ".superdesign/directions/neo-brutalist.md",
+          "fontsPath": ".superdesign/directions/neo-fonts.css",
+          "fontRenderingVerified": false,
+          "fonts": [
+            {
+              "family": "Cabinet Grotesk",
+              "assetKey": ".superdesign-assets-fonts-cabinet-grotesk-variable.woff2",
+              "url": "https://vgbujcuwptvheqijyjbe.supabase.co/storage/v1/object/public/hmac-uploads/projects/d4637ae1-1964-4000-8443-4939e8a7a7a5/brand-assets/.superdesign-assets-fonts-cabinet-grotesk-variable.woff2/cabinet-grotesk-variable.woff2",
+              "sourcePath": ".superdesign/assets/fonts/cabinet-grotesk-variable.woff2",
+              "sha256": "8d5d1213c3913508dcf8b2c76c8c0a91a559529736fab33ad89a5c7030a1d8d9",
+              "weights": "100 900",
+              "source": "Official Fontshare variable WOFF2"
+            },
+            {
+              "family": "Satoshi",
+              "assetKey": ".superdesign-assets-fonts-satoshi-variable.woff2",
+              "url": "https://vgbujcuwptvheqijyjbe.supabase.co/storage/v1/object/public/hmac-uploads/projects/d4637ae1-1964-4000-8443-4939e8a7a7a5/brand-assets/.superdesign-assets-fonts-satoshi-variable.woff2/satoshi-variable.woff2",
+              "sourcePath": ".superdesign/assets/fonts/satoshi-variable.woff2",
+              "sha256": "e739aff9b4d02c264341d6d4872edcda28e79373aeda936f659566a1cd3eb47f",
+              "weights": "300 900",
+              "source": "Official Fontshare variable WOFF2"
+            }
+          ],
+          "contextFiles": [
+            ".superdesign/design-system.md",
+            ".superdesign/context/product-states.md",
+            ".superdesign/init/theme.md",
+            "apps/web/src/app/page.tsx",
+            "apps/web/src/app/layout.tsx",
+            "apps/web/src/app/globals.css",
+            "packages/ui/src/index.tsx",
+            "apps/web/src/lib/scan-ui/market-selector.tsx",
+            "apps/web/src/lib/scan-ui/report-presenter.tsx",
+            "apps/web/src/lib/scan-ui/countries.ts",
+            "apps/web/src/lib/scan-ui/report-i18n.ts",
+            ".superdesign/directions/neo-brutalist.md",
+            ".superdesign/directions/neo-fonts.css"
+          ],
+          "fingerprints": {
+            ".superdesign/design-system.md": "9e6391f24a57c49c6511c16b264ff206f695c6a1d25342fe1c79f73d77520c17",
+            ".superdesign/context/product-states.md": "2e44f4f87646e7ac1f56b9882a630256ce863aeb8d95a7ec8b2456f2bbfb788c",
+            ".superdesign/init/theme.md": "a23ebd2c80583b74907e6e50266c14c8f31a410dd54234f4a96daf82fe54f522",
+            "apps/web/src/app/page.tsx": "2e10f4f4aff619623e3b695d55e5db3563b5dc9bc9effe89b882b589ef39a9a3",
+            "apps/web/src/app/layout.tsx": "3ad9c6f8a252583789e0639bc69bb17119cfa311bb14414f3d55dd7752e87b05",
+            "apps/web/src/app/globals.css": "dd7588d81fb70a0338c7210bdf1a0c5c5900fddd4981b08358f078a2f0d7b1d1",
+            "packages/ui/src/index.tsx": "7684201c85608260d5ccf75dc93e85db5e111049a3d98226607b4c3eae25f680",
+            "apps/web/src/lib/scan-ui/market-selector.tsx": "85986c4b11b8232f0fd029b1bfd5d0f5a4de037b7fe10ea6ab40f41106488f2c",
+            "apps/web/src/lib/scan-ui/report-presenter.tsx": "a7427b1785280c461e645dc390f79b07bbee739546f6a7b6a7ea9d46cd957330",
+            "apps/web/src/lib/scan-ui/countries.ts": "309ba5db04695683a695e88d56389a076f01edbd52ede7b7734ad498dc7ca2de",
+            "apps/web/src/lib/scan-ui/report-i18n.ts": "4d9cc774db8334a935cdbe12f26ec5353301af862d1fc6b79a8e1d60a11d532d",
+            ".superdesign/directions/neo-brutalist.md": "f0eaded17d3e8bc4ed976523ea5369d717d26f5d3bebd139202e2aae6bdce818",
+            ".superdesign/directions/neo-fonts.css": "11857297ff70e6d930b9cfb9ff7436eb8808c76070a82eb62c9f89a7cacdb691"
+          }
+        }
+      }
+    }
+  }
+}

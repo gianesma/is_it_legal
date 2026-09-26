@@ -1482,33 +1482,213 @@
     "semantic_hash": ""
   },
   "packages/database/src/preflight-cli.ts": {
-    "mtime": 1790033535.2701995,
-    "seen": 1790033895.8660839,
-    "ast_hash": "0413e52514040060e16017fd8ca7da5a",
+    "mtime": 1790033939.3344996,
+    "seen": 1790431268.7873785,
+    "ast_hash": "66f62cfb78d1524a93f907871145b507",
     "semantic_hash": ""
   },
   "packages/database/src/preflight.test.ts": {
-    "mtime": 1790033731.7476847,
-    "seen": 1790033895.8660839,
-    "ast_hash": "fe73aa23146efacbe8f511fbddf71159",
+    "mtime": 1790034071.9704955,
+    "seen": 1790431268.7873785,
+    "ast_hash": "513e2fa4015d030cc53fd1e1047b3725",
     "semantic_hash": ""
   },
   "packages/database/src/preflight.ts": {
-    "mtime": 1790033699.9128723,
-    "seen": 1790033895.8660839,
-    "ast_hash": "c9cdbfdad6075fce86a5dcea929255c5",
+    "mtime": 1790033939.4258616,
+    "seen": 1790431268.7873785,
+    "ast_hash": "4410b059d4132741d882226ee07400fa",
     "semantic_hash": ""
   },
   "docs/deployment.md": {
-    "mtime": 1790033850.6355197,
-    "seen": 1790033895.905866,
-    "ast_hash": "7a2c55c061bb5c2a578944affd7c3afc",
+    "mtime": 1790033929.7954445,
+    "seen": 1790431268.8173916,
+    "ast_hash": "8534a28e8e2c545ce422689f48d0f030",
     "semantic_hash": ""
   },
   "docs/runbook.md": {
-    "mtime": 1790033872.535262,
-    "seen": 1790033895.905866,
-    "ast_hash": "0b6e10f784990ef7629b6b1cd991b7c6",
+    "mtime": 1790033929.8604412,
+    "seen": 1790431268.8184378,
+    "ast_hash": "2fd0b981b074f06e2bfac12e50949b7f",
+    "semantic_hash": ""
+  },
+  ".superdesign/baseline-result.json": {
+    "mtime": 1790418275.6026266,
+    "seen": 1790431268.771219,
+    "ast_hash": "ee368f109b1694335a01aec68aeeafee",
+    "semantic_hash": ""
+  },
+  ".superdesign/branches-result.json": {
+    "mtime": 1790418414.0736828,
+    "seen": 1790431268.771219,
+    "ast_hash": "126469b40e179ef91cb57ab3f0f96ad0",
+    "semantic_hash": ""
+  },
+  ".superdesign/context-files.json": {
+    "mtime": 1790417412.3054225,
+    "seen": 1790431268.771219,
+    "ast_hash": "30959156bb9fc08708ae8914813c7f56",
+    "semantic_hash": ""
+  },
+  ".superdesign/neo-pending.json": {
+    "mtime": 1790419945.9909127,
+    "seen": 1790431268.771219,
+    "ast_hash": "0c0a4d8f136dc757766913fbd56c0d8f",
+    "semantic_hash": ""
+  },
+  ".superdesign/prompts/branches-cli.json": {
+    "mtime": 1790418138.2277398,
+    "seen": 1790431268.771219,
+    "ast_hash": "8d255fefe655a165d713f05ad93e77db",
+    "semantic_hash": ""
+  },
+  ".superdesign/resume.json": {
+    "mtime": 1790419952.2536137,
+    "seen": 1790431268.771219,
+    "ast_hash": "4ce8b6c57ea508742a07533a404c396b",
+    "semantic_hash": ""
+  },
+  ".superdesign/session.json": {
+    "mtime": 1790417547.1782906,
+    "seen": 1790431268.771219,
+    "ast_hash": "8599a21beb00ba070da477d3b5d2eb8e",
+    "semantic_hash": ""
+  },
+  ".superdesign/tools/baseline-interactions.js": {
+    "mtime": 1790418422.7481596,
+    "seen": 1790431268.771219,
+    "ast_hash": "f64770db056755a301c0641340e926af",
+    "semantic_hash": ""
+  },
+  ".superdesign/tools/build-baseline.mjs": {
+    "mtime": 1790418422.7711027,
+    "seen": 1790431268.771219,
+    "ast_hash": "8920b2fee5264aa3854a5e5db17188c8",
+    "semantic_hash": ""
+  },
+  ".superdesign/tools/save-neo-pending.mjs": {
+    "mtime": 1790419952.0142336,
+    "seen": 1790431268.771219,
+    "ast_hash": "024b3ecf01b81db1c11713dd91f228c8",
+    "semantic_hash": ""
+  },
+  ".superdesign/tools/save-resume.mjs": {
+    "mtime": 1790418422.7870662,
+    "seen": 1790431268.771219,
+    "ast_hash": "325d7a1e4d7d9712ff7efc305caf75ba",
+    "semantic_hash": ""
+  },
+  ".superdesign/verification.json": {
+    "mtime": 1790418416.0269969,
+    "seen": 1790431268.771219,
+    "ast_hash": "c8528e882b835431f1bdd58e62651437",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/neo-preview/page.tsx": {
+    "mtime": 1790436370.4827237,
+    "seen": 1790436597.248146,
+    "ast_hash": "4a7ab306fcffbc6b57e940e5da0f39ba",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/neo-preview/preview.test.tsx": {
+    "mtime": 1790436370.5951385,
+    "seen": 1790436597.248146,
+    "ast_hash": "ce7dc7f542fcc5ab3f32c9f470701c2d",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/neo-preview/preview.tsx": {
+    "mtime": 1790436582.854112,
+    "seen": 1790436597.248146,
+    "ast_hash": "7fef6e76bbf7394df4d736683ed43a87",
+    "semantic_hash": ""
+  },
+  ".superdesign/README.md": {
+    "mtime": 1790418277.1791654,
+    "seen": 1790431268.8158853,
+    "ast_hash": "8dae872d40d6226da362d35106daa1e2",
+    "semantic_hash": ""
+  },
+  ".superdesign/context/product-states.md": {
+    "mtime": 1790418421.8902133,
+    "seen": 1790431268.8158853,
+    "ast_hash": "787df65b0c95f3839af281b5f7365263",
+    "semantic_hash": ""
+  },
+  ".superdesign/design-system.md": {
+    "mtime": 1790419849.7314978,
+    "seen": 1790431268.8158853,
+    "ast_hash": "8495b06334dbc3923c02b336c8b8be71",
+    "semantic_hash": ""
+  },
+  ".superdesign/directions/neo-brutalist.md": {
+    "mtime": 1790419951.9174833,
+    "seen": 1790431268.8158853,
+    "ast_hash": "77e0b0c937ea62b31b22703cba4b4179",
+    "semantic_hash": ""
+  },
+  ".superdesign/init/components.md": {
+    "mtime": 1790418422.3142445,
+    "seen": 1790431268.8158853,
+    "ast_hash": "7b3ffb8573b7655005eb7076185b8752",
+    "semantic_hash": ""
+  },
+  ".superdesign/init/extractable-components.md": {
+    "mtime": 1790418422.3421755,
+    "seen": 1790431268.8158853,
+    "ast_hash": "95fadced4602e81290fa5efaf23b5372",
+    "semantic_hash": ""
+  },
+  ".superdesign/init/layouts.md": {
+    "mtime": 1790417223.3217733,
+    "seen": 1790431268.8158853,
+    "ast_hash": "9128714d306145479d75a4bdce06d0fe",
+    "semantic_hash": ""
+  },
+  ".superdesign/init/pages.md": {
+    "mtime": 1790417228.061973,
+    "seen": 1790431268.8158853,
+    "ast_hash": "2e1a40862c0de2afb66fccef6bc75b0b",
+    "semantic_hash": ""
+  },
+  ".superdesign/init/routes.md": {
+    "mtime": 1790418422.4289603,
+    "seen": 1790431268.8158853,
+    "ast_hash": "4f21226d2c7992ef325d64595abd8e67",
+    "semantic_hash": ""
+  },
+  ".superdesign/init/theme.md": {
+    "mtime": 1790417226.466139,
+    "seen": 1790431268.8158853,
+    "ast_hash": "1935f5ff2654b32021df9413ecbaa4b4",
+    "semantic_hash": ""
+  },
+  ".superdesign/prompts/baseline.txt": {
+    "mtime": 1790417208.8172514,
+    "seen": 1790431268.8158853,
+    "ast_hash": "7b7ba0ba6308f299a0e82e0ccd263ef2",
+    "semantic_hash": ""
+  },
+  ".superdesign/prompts/direction-a.txt": {
+    "mtime": 1790417210.4970984,
+    "seen": 1790431268.8158853,
+    "ast_hash": "a9b1449ba687bf7e824fdc15fdf7f1a5",
+    "semantic_hash": ""
+  },
+  ".superdesign/prompts/direction-b.txt": {
+    "mtime": 1790417212.2156317,
+    "seen": 1790431268.8158853,
+    "ast_hash": "6a35a682170f1d11c8939df89dbe8a77",
+    "semantic_hash": ""
+  },
+  "apps/web/src/app/neo-preview/fonts/README.md": {
+    "mtime": 1790431155.1382487,
+    "seen": 1790431268.8173916,
+    "ast_hash": "6f805c242a9673913f1b0c6a2d50d90d",
+    "semantic_hash": ""
+  },
+  ".superdesign/assets/brand-glyph.svg": {
+    "mtime": 1790416965.3418665,
+    "seen": 1790431268.8184378,
+    "ast_hash": "6c7b2b543633156b2b0afb9e8a16ad95",
     "semantic_hash": ""
   }
 }

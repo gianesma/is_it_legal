@@ -1,0 +1,42 @@
+@font-face {
+  font-family: "Cabinet Grotesk";
+  src: url("https://vgbujcuwptvheqijyjbe.supabase.co/storage/v1/object/public/hmac-uploads/projects/d4637ae1-1964-4000-8443-4939e8a7a7a5/brand-assets/.superdesign-assets-fonts-cabinet-grotesk-variable.woff2/cabinet-grotesk-variable.woff2")
+    format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Satoshi";
+  src: url("https://vgbujcuwptvheqijyjbe.supabase.co/storage/v1/object/public/hmac-uploads/projects/d4637ae1-1964-4000-8443-4939e8a7a7a5/brand-assets/.superdesign-assets-fonts-satoshi-variable.woff2/satoshi-variable.woff2")
+    format("woff2");
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+}
+html {
+  font-synthesis: none;
+}
+body,
+input,
+select,
+textarea,
+button,
+nav,
+label {
+  font-family: "Satoshi", sans-serif;
+  font-weight: 500;
+}
+h1,
+h2,
+h3,
+h4,
+.display,
+.section-number {
+  font-family: "Cabinet Grotesk", sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.05em;
+}
+nav {
+  font-weight: 700;
+}

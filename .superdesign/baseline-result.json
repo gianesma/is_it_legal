@@ -1,0 +1,13 @@
+{
+  "baselineDraftId": "0af68a19-91d3-4fc0-adb4-4e0488627fcd",
+  "drafts": {
+    "0af68a19-91d3-4fc0-adb4-4e0488627fcd": {
+      "title": "site-compliance-scanner — Baseline Reproduction",
+      "visualDirection": "Faithful current Modern Product UI reproduction; Inter; source-grounded multi-state prototype",
+      "previewUrl": "https://p.superdesign.dev/draft/0af68a19-91d3-4fc0-adb4-4e0488627fcd",
+      "model": "gpt-5.6-sol",
+      "currentVersion": 2,
+      "correction": "Source-rendered HTML imported into the same draft to restore exact production content, selectors and report semantics without another generation."
+    }
+  }
+}
