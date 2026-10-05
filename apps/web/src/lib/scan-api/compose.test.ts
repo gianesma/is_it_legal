@@ -155,6 +155,23 @@ describe("createScanApiGate", () => {
     createScanApiGate({ env: () => ({}) });
     expect(postgresPoolMock).not.toHaveBeenCalled();
   });
+
+  it("composes the real entry without opening a pool until an application is requested", async () => {
+    // The production build evaluates this module graph with the API enabled: composing and
+    // disposing must stay lazy, so a build never needs a reachable database.
+    const env = () => ({
+      DATABASE_URL: "postgresql://scanner:secret@127.0.0.1:1/prod",
+      SCAN_API_ENABLED: "true",
+      SCAN_RATE_LIMIT_ENABLED: "true",
+    });
+    const composition = createSharedScanApiComposition({
+      env,
+      createEntry: createRealScanApiEntry(env),
+    });
+    expect(postgresPoolMock).not.toHaveBeenCalled();
+    await composition.dispose();
+    expect(postgresPoolMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("scanQuotaConfigFromEnv", () => {

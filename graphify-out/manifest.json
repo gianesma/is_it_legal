@@ -6,9 +6,9 @@
     "semantic_hash": ""
   },
   "apps/web/next.config.ts": {
-    "mtime": 1791052588.5019557,
-    "seen": 1791063431.0427363,
-    "ast_hash": "129773ecd78c8f8898d26530b4fc2388",
+    "mtime": 1791209656.9865026,
+    "seen": 1791209976.9253466,
+    "ast_hash": "60915248c9cf13598985461afc285081",
     "semantic_hash": ""
   },
   "apps/web/package.json": {
@@ -30,15 +30,15 @@
     "semantic_hash": ""
   },
   "apps/web/src/app/page.tsx": {
-    "mtime": 1791063514.8567865,
-    "seen": 1791063599.725586,
-    "ast_hash": "c590c4fdcbf84e85a366b68d73267fca",
+    "mtime": 1791211681.7952502,
+    "seen": 1791214098.2843556,
+    "ast_hash": "543ec3222daffd4273a030af7eff439b",
     "semantic_hash": ""
   },
   "apps/web/src/env.ts": {
-    "mtime": 1789929283.2448394,
-    "seen": 1789986262.1711674,
-    "ast_hash": "d5878b223773b2454c0a14402839de2c",
+    "mtime": 1791220990.859034,
+    "seen": 1791221221.5273504,
+    "ast_hash": "d93bf6b72b355477cee9b48c5dc3e65d",
     "semantic_hash": ""
   },
   "apps/web/tsconfig.json": {
@@ -690,9 +690,9 @@
     "semantic_hash": ""
   },
   "turbo.json": {
-    "mtime": 1789684632.045974,
-    "seen": 1789867494.877937,
-    "ast_hash": "c3c05e3a749e5714e17c830c91eb57c7",
+    "mtime": 1791210034.2153714,
+    "seen": 1791214098.323938,
+    "ast_hash": "948384678aa8523876e0eaf51b0dc5cd",
     "semantic_hash": ""
   },
   ".codex/skills/graphify/SKILL.md": {
@@ -864,9 +864,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/scan-api/compose.test.ts": {
-    "mtime": 1790001857.7032492,
-    "seen": 1790002160.5711632,
-    "ast_hash": "b4ab31180a921d58947f7cc7af4713e0",
+    "mtime": 1791220952.4914305,
+    "seen": 1791221221.5273504,
+    "ast_hash": "9c80ae63a864760612071a84f036fc58",
     "semantic_hash": ""
   },
   "apps/web/src/lib/scan-api/compose.ts": {
@@ -1302,9 +1302,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/health/readiness.test.ts": {
-    "mtime": 1790001908.52132,
-    "seen": 1790002160.5711632,
-    "ast_hash": "92595b1730abc392d3e4733de72005ca",
+    "mtime": 1791220949.603364,
+    "seen": 1791221221.5273504,
+    "ast_hash": "2c629c99a96916c558d5e52048e518ed",
     "semantic_hash": ""
   },
   "apps/web/src/lib/health/readiness.ts": {
@@ -1404,9 +1404,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/scan-ui/report-presenter.tsx": {
-    "mtime": 1791063515.3686285,
-    "seen": 1791063599.7295775,
-    "ast_hash": "9520952c226417d953dc0daf275b6baf",
+    "mtime": 1791213360.795361,
+    "seen": 1791214098.2893424,
+    "ast_hash": "f678538ed3800cd2f00fc5a3cc32259c",
     "semantic_hash": ""
   },
   "apps/web/src/lib/scan-ui/report-view.test.ts": {
@@ -1704,21 +1704,21 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/scan-api/report-pdf.test.ts": {
-    "mtime": 1791063515.0519683,
-    "seen": 1791063599.7275815,
-    "ast_hash": "8139bcf44179f8cf2b8ff3705af25a2a",
+    "mtime": 1791210019.6893373,
+    "seen": 1791214098.2863505,
+    "ast_hash": "eff5e1dac2b41e7e988969fb0d05a472",
     "semantic_hash": ""
   },
   "apps/web/src/lib/scan-api/report-pdf.ts": {
-    "mtime": 1791063515.0690007,
-    "seen": 1791063599.7275815,
-    "ast_hash": "bca3708541440b059f7a0398eb16375e",
+    "mtime": 1791213527.0993323,
+    "seen": 1791214098.2863505,
+    "ast_hash": "d94541960e59dc931759101549f5cd09",
     "semantic_hash": ""
   },
   "apps/web/src/lib/scan-ui/correction-prompt.tsx": {
-    "mtime": 1791063515.20523,
-    "seen": 1791063599.7285817,
-    "ast_hash": "b9d6666fd53d1f0c678f48e39d1488b7",
+    "mtime": 1791211768.618954,
+    "seen": 1791214098.2873476,
+    "ast_hash": "fa94f4349ea651924c896a530ae91f8d",
     "semantic_hash": ""
   },
   "apps/web/src/lib/scan-ui/report-export.test.ts": {
@@ -1734,9 +1734,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/scan-ui/scan-flow.test.tsx": {
-    "mtime": 1791063515.493333,
-    "seen": 1791063599.7295775,
-    "ast_hash": "742633d2da533faa04d1fa823be7ce3a",
+    "mtime": 1791212404.017056,
+    "seen": 1791214098.2893424,
+    "ast_hash": "94bd2d7fd2b109909f4de5b8123a635a",
     "semantic_hash": ""
   },
   "apps/web/src/lib/scan-ui/scan-page-client.tsx": {
@@ -1752,15 +1752,69 @@
     "semantic_hash": ""
   },
   "docs/scan-report-flow.md": {
-    "mtime": 1791063473.7727525,
-    "seen": 1791063497.0616827,
-    "ast_hash": "ff3dcbf4a4aee7f8bfa7396e7c6bc456",
+    "mtime": 1791209828.9219003,
+    "seen": 1791209976.9737296,
+    "ast_hash": "9553d4517f1e4c7e35965ac29df2d8be",
     "semantic_hash": ""
   },
   "docs/ui-art-direction.md": {
     "mtime": 1791048298.0005722,
     "seen": 1791063431.0892546,
     "ast_hash": "20937fbfd26ee66a2923cf7673f4caa8",
+    "semantic_hash": ""
+  },
+  "apps/web/src/fonts/pdf/LICENSE_DEJAVU.txt": {
+    "mtime": 1767795892.5430176,
+    "seen": 1791209976.9727318,
+    "ast_hash": "9f867da7a73fad2715291348e80d0763",
+    "semantic_hash": ""
+  },
+  "apps/web/src/fonts/pdf/README.md": {
+    "mtime": 1791212674.7821312,
+    "seen": 1791214098.3289235,
+    "ast_hash": "858b76be92b476807f342e01e254260f",
+    "semantic_hash": ""
+  },
+  "apps/web/browser-tests/ticker.spec.ts": {
+    "mtime": 1791213528.7552128,
+    "seen": 1791214098.2823608,
+    "ast_hash": "14e0d2e2986a7cb632c2168a39c81f59",
+    "semantic_hash": ""
+  },
+  "apps/web/src/fonts/pdf/coverage.ts": {
+    "mtime": 1791212661.6833477,
+    "seen": 1791214098.285353,
+    "ast_hash": "d6f92a2733c9628452d15ca4da62f182",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/scan-ui/ticker-band.test.tsx": {
+    "mtime": 1791213532.6222317,
+    "seen": 1791214098.2903419,
+    "ast_hash": "82c6c1e22d77de73f8fb5cd2d5c1f0ac",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/scan-ui/ticker-band.tsx": {
+    "mtime": 1791213361.0043938,
+    "seen": 1791214098.2903419,
+    "ast_hash": "3ab59d18cb92c1ffa21bedfbb8fb6174",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/scan-ui/ticker.test.ts": {
+    "mtime": 1791212377.6528788,
+    "seen": 1791214098.2903419,
+    "ast_hash": "3f4060b8e3728ac0ecdafd0c73ee3ba4",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/scan-ui/ticker.ts": {
+    "mtime": 1791211657.9811559,
+    "seen": 1791214098.2903419,
+    "ast_hash": "71a26ea8e7f715a5300a34f6d3ccf444",
+    "semantic_hash": ""
+  },
+  "apps/web/src/env.test.ts": {
+    "mtime": 1791220945.9093397,
+    "seen": 1791221221.5273504,
+    "ast_hash": "f0fd9ed3609aa29d35fcfef31945a9e7",
     "semantic_hash": ""
   }
 }

@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import { inflateSync } from "node:zlib";
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { managedScanJobSchema, publicScanError } from "@site-compliance/shared";
 import { buildPreviewResource } from "../scan-ui/preview-fixture";
@@ -113,7 +117,49 @@ describe("scoped PDF download", () => {
     const bytes = Buffer.from(await renderReportPdf(long));
     const structure = bytes.toString("latin1");
     expect((structure.match(/\/Type \/Page\b/g) ?? []).length).toBeGreaterThan(5);
-    expect(structure).toContain("/WinAnsiEncoding");
+    expect(structure).toContain("/ToUnicode");
+    expect(structure).toContain("/FontFile2");
     expect(structure).not.toContain("/Subtype /Image");
+  });
+  it("embeds Unicode glyphs and exact character mappings across a real multipage report", async () => {
+    const unicode = structuredClone(resource);
+    if (unicode.status !== "partial" && unicode.status !== "completed") throw new Error("fixture");
+    const sample =
+      "Perché l’accessibilità è importante: à è é ì ò ù À È É Ì Ò Ù. “Privacy” — € £ © ® ™ • → ≤ ≥ ± × ÷ Ω Ж.";
+    unicode.report.evaluations[0]!.rationale = `${sample}\n${"Testo lungo: più chiarezza, qualità e verificabilità. ".repeat(500)}\nFINE TESTO UNICODE`;
+    Object.assign(unicode, { clientScopeHash: "PRIVATE_SCOPE", claimToken: "PRIVATE_TOKEN" });
+    unicode.report.evidence[0]!.data = { confidential: "PRIVATE_EVIDENCE" };
+    const bytes = Buffer.from(await renderReportPdf(unicode));
+    const structure = bytes.toString("latin1");
+    const streams = [...structure.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].map((match) => {
+      try {
+        return inflateSync(Buffer.from(match[1]!, "latin1")).toString("latin1");
+      } catch {
+        return match[1]!;
+      }
+    });
+    const mappings = streams
+      .filter((stream) => stream.includes("begincmap"))
+      .join("\n")
+      .toLowerCase();
+    for (const character of new Set(sample)) {
+      expect(mappings).toContain(character.codePointAt(0)!.toString(16).padStart(4, "0"));
+    }
+    expect((structure.match(/\/Type \/Page\b/g) ?? []).length).toBeGreaterThan(5);
+    expect(structure).toContain("/FontFile2");
+    expect(structure).not.toContain("/Subtype /Image");
+    expect(streams.join("\n")).not.toMatch(/PRIVATE_|clientScopeHash|claimToken/);
+    // Optional local QA artifact, never a runtime path or a network operation.
+    if (process.env.PDF_UNICODE_QA === "true")
+      await writeFile(join(tmpdir(), "site-compliance-unicode-qa.pdf"), bytes);
+  });
+  it("rejects unsupported or replacement characters instead of altering report text", async () => {
+    for (const character of ["\uFFFD", "\u{20000}"]) {
+      const unsupported = structuredClone(resource);
+      if (unsupported.status !== "partial" && unsupported.status !== "completed")
+        throw new Error("fixture");
+      unsupported.report.evaluations[0]!.rationale = character;
+      await expect(renderReportPdf(unsupported)).rejects.toThrow("pdf_unsupported_character");
+    }
   });
 });

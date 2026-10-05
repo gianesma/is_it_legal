@@ -160,7 +160,9 @@ describe("readable report and correction prompt", () => {
     expect(
       container.querySelectorAll('[aria-labelledby="attention-title"] .nb-audit'),
     ).toHaveLength(model.attention.length);
-    expect(container.querySelector("textarea")?.value).toBe(buildCorrectionPrompt(terminal));
+    // The prompt is collapsed by default: the full report is never followed by a wall of text.
+    expect(container.querySelector(".nb-prompt")).toBeNull();
+    expect(container.textContent).not.toContain("INIZIO_DATI_REPORT_JSON");
     expect(container.textContent).toContain("Report completo");
     expect(container.textContent).not.toMatch(/\bStampa\b/);
     const filter = [...container.querySelectorAll("button")].find((node) =>
@@ -193,5 +195,77 @@ describe("readable report and correction prompt", () => {
       button("Nuova scansione").click();
     });
     expect(reset).toHaveBeenCalledOnce();
+  });
+});
+
+describe("report hierarchy and prompt placement", () => {
+  it("keeps the approved section order with the prompt immediately after the full report", async () => {
+    await mount(<ReportView resource={terminal} onReset={vi.fn()} />);
+    const shell = container.querySelector(".nb-report-shell")!;
+    expect([...shell.children].map((node) => node.className)).toEqual([
+      "nb-report-head",
+      "nb-report-coverage",
+      "nb-report-summary",
+      "nb-report-highlights",
+      "nb-report-metrics",
+      "nb-report-full",
+      "nb-report-prompt",
+      "nb-report-limitations",
+      "nb-report-details",
+    ]);
+    const full = container.querySelector(".nb-report-full")!;
+    expect(full.nextElementSibling?.className).toBe("nb-report-prompt");
+    expect(
+      [...container.querySelectorAll(".nb-report-shell h1, .nb-report-shell h2")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual([
+      new URL(terminal.url).hostname,
+      "Il quadro è limitato all’ambito osservato.",
+      "Sintesi esecutiva",
+      "Report completo",
+      "Prompt per correggere i problemi",
+      "Limitazioni della raccolta",
+      "Dettagli tecnici e provenienza",
+    ]);
+  });
+
+  it("opens and closes the prompt panel without ever sending it anywhere", async () => {
+    const fetchFn = vi.fn();
+    vi.stubGlobal("fetch", fetchFn);
+    await mount(<ReportView resource={terminal} onReset={vi.fn()} />);
+    const toggle = button("Mostra prompt");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-controls")).toBe("correction-prompt");
+    await act(async () => {
+      toggle.click();
+    });
+    const panel = container.querySelector("#correction-prompt")!;
+    expect(panel.tagName).toBe("PRE");
+    expect(panel.textContent).toBe(buildCorrectionPrompt(terminal));
+    expect(button("Nascondi prompt").getAttribute("aria-expanded")).toBe("true");
+    await act(async () => {
+      button("Nascondi prompt").click();
+    });
+    expect(container.querySelector("#correction-prompt")).toBeNull();
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("keeps the exclusive counts and never repeats the same information twice", async () => {
+    await mount(<ReportView resource={terminal} onReset={vi.fn()} />);
+    const model = buildReportViewModel(terminal)!;
+    const counts = model.presentationCounts;
+    expect(Object.values(counts).reduce((total, value) => total + value, 0)).toBe(
+      model.orderedCards.length,
+    );
+    // Every row is rendered exactly once in the full report, under its own exclusive category.
+    expect(container.querySelectorAll(".nb-report-full [data-outcome]")).toHaveLength(
+      model.orderedCards.length,
+    );
+    const text = container.textContent ?? "";
+    const occurrences = (needle: string) => text.split(needle).length - 1;
+    expect(occurrences(new URL(terminal.url).hostname)).toBe(1);
+    expect(occurrences(model.overall.message)).toBe(1);
+    expect(occurrences("INIZIO_DATI_REPORT_JSON")).toBe(0);
   });
 });

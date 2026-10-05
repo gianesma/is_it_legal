@@ -105,7 +105,10 @@
   padding-left: 20px;
 }
 
-.nb-root ul {
+/* Prose lists keep their disc; a component list carries a class and states its own list-style,
+ * which this rule used to beat on specificity (0,1,1 against 0,1,0) and paint stray markers on
+ * rows that asked for none (the report facts grid, the country options). */
+.nb-root ul:not([class]) {
   list-style: disc;
 }
 
@@ -516,34 +519,35 @@
 
 /* --------------------------------------------------------------- Marquee */
 
+/* Movement is driven by the frame loop in `scan-ui/ticker-band.tsx`, never by a CSS animation:
+ * a stylesheet `animation-play-state` cannot be released by clearing an inline style, and the
+ * reduced-motion reset below removes every animation. The stylesheet only defines the geometry
+ * of the seamless loop: two identical copies side by side, wrapped by transform. */
+
 .nb-marquee {
   overflow: hidden;
   border-block: 2px solid #000;
   padding-block: 24px;
 }
 
-.nb-marquee > div {
+.nb-marquee-track {
   display: flex;
   inline-size: max-content;
-  animation: nb-march 45s linear infinite;
+  will-change: transform;
 }
 
-.nb-marquee > div > span {
+.nb-marquee-copy {
   display: flex;
   flex-shrink: 0;
 }
 
-.nb-marquee span span {
+.nb-marquee-item {
   padding-inline: 30px;
   color: var(--nb-sage);
   font-family: var(--font-display), sans-serif;
   font-size: 1.8rem;
   font-weight: 800;
-}
-
-.nb-marquee:hover > div,
-.nb-marquee:focus-within > div {
-  animation-play-state: paused;
+  white-space: nowrap;
 }
 
 .nb-motion-button {
@@ -555,12 +559,6 @@
   background: var(--nb-sage);
   color: #000;
   border-radius: 6px;
-}
-
-@keyframes nb-march {
-  to {
-    transform: translateX(-50%);
-  }
 }
 
 /* ------------------------------------------------------------------ Form */
@@ -683,8 +681,173 @@
 
 /* ----------------------------------------------------------------- Report */
 
-.nb-report h1 {
-  font-size: clamp(2.2rem, 5vw, 4.4rem);
+/* One centred reading column. Every block below shares this measure and one vertical
+ * rhythm, so the report reads as a single document instead of stacked banners. The
+ * palette stays light: yellow marks the partial-collection notice only, and the dark
+ * green appears as one targeted accent on the maximum-risk figure. */
+.nb-report {
+  background: #fff;
+}
+
+.nb-report-shell {
+  inline-size: min(100% - 80px, 1140px);
+  margin-inline: auto;
+  padding-block: 32px 64px;
+  display: grid;
+  gap: 28px;
+  align-content: start;
+}
+
+.nb-report-shell > * {
+  min-width: 0;
+}
+
+.nb-report-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px 32px;
+  padding-bottom: 20px;
+  border-bottom: 3px solid #000;
+}
+
+.nb-report-head-main {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.nb-report-head h1 {
+  font-size: clamp(1.6rem, 3.2vw, 2.4rem);
+  line-height: 1.1;
+  margin-block: 6px 10px;
+  overflow-wrap: anywhere;
+}
+
+.nb-report-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+
+.nb-report-meta span {
+  border: 2px solid #000;
+  border-radius: 999px;
+  padding: 3px 12px;
+  background: #fff;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.nb-report-meta span:first-child {
+  background: var(--nb-yellow);
+}
+
+.nb-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.nb-report-action-status {
+  flex-basis: 100%;
+  margin: 0;
+  min-height: 1.2em;
+  font-size: 0.85rem;
+}
+
+/* Dominant only when the collection is incomplete, and never a decorative banner. */
+.nb-report-coverage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px 18px;
+  border: 3px solid #000;
+  background: var(--nb-yellow);
+  padding: 18px 20px;
+  box-shadow: 8px 8px 0 #000;
+}
+
+.nb-report-coverage > div {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.nb-report-coverage h2 {
+  font-size: 1.15rem;
+  margin-block: 0 6px;
+}
+
+.nb-report-coverage p,
+.nb-report-coverage li {
+  font-size: 0.9rem;
+  margin-block: 4px;
+}
+
+.nb-report-coverage ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+/* Executive summary: light surface, prudent reading first, three priority figures at most. */
+.nb-report-summary {
+  border: 3px solid #000;
+  border-left: 10px solid var(--nb-charcoal);
+  background: #fff;
+  padding: 20px 24px 24px;
+}
+
+.nb-report-summary h2,
+.nb-report-full h2,
+.nb-report-prompt h2,
+.nb-report-limitations h2,
+.nb-report-details h2 {
+  font-size: 1.35rem;
+  margin-block: 0 12px;
+}
+
+.nb-report-summary .nb-lead {
+  font-size: 1.05rem;
+  font-weight: 700;
+  max-inline-size: 64ch;
+  margin-block: 0 18px;
+}
+
+.nb-report-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  list-style: none;
+  margin: 0 0 18px;
+  padding: 0;
+}
+
+.nb-report-facts > li {
+  border: 2px solid #000;
+  background: #fff;
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.nb-report-facts > li:first-child {
+  background: var(--nb-charcoal);
+  color: #fff;
+}
+
+.nb-report-facts span {
+  display: block;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.nb-report-facts strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
 }
 
 .nb-audit-list {
@@ -701,45 +864,110 @@
   font-weight: 700;
 }
 
-.nb-report-top {
+/* Two balanced columns: same heading level, same rhythm, same disclosure behaviour. */
+.nb-report-column {
+  min-width: 0;
+}
+
+.nb-report-column-title {
   display: flex;
-  justify-content: space-between;
-  gap: 24px;
-  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 1.05rem;
+  margin-block: 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid #000;
+  overflow-wrap: anywhere;
 }
 
-.nb-coverage {
-  margin-top: 32px;
-  box-shadow: 8px 8px 0 #000;
+.nb-report-column-title .nb-count {
+  opacity: 0.7;
+  font-size: 0.9rem;
 }
 
-.nb-coverage h2 {
-  font-size: clamp(1.8rem, 3vw, 2.8rem);
+/* One compact band for the complete counts: no succession of large dark blocks. */
+.nb-report-metrics {
+  border-block: 3px solid #000;
+  padding-block: 18px;
 }
 
 .nb-kpis {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  margin-block: 40px 20px;
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  margin-block: 0 12px;
+  gap: 10px;
 }
 
 .nb-kpis > div {
   background: var(--nb-sage);
   color: #000;
   border: 2px solid #000;
-  padding: 20px 12px;
+  padding: 12px 10px;
+  min-width: 0;
 }
 
 .nb-kpis strong {
   display: block;
-  font-size: 3.5rem;
+  font-size: 1.75rem;
 }
 
 .nb-kpis span {
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   display: block;
-  margin-top: 12px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+/* Correction prompt: collapsed by default, so the full report flows into it without a wall. */
+.nb-report-prompt {
+  border: 3px solid #000;
+  background: #f6f8f5;
+  padding: 20px 24px 24px;
+}
+
+.nb-report-prompt-warning {
+  border-left: 6px solid #000;
+  padding-left: 12px;
+  margin-block: 12px;
+  font-size: 0.9rem;
+}
+
+.nb-report-prompt-feedback {
+  min-height: 1.4em;
+  margin-block: 10px 0;
+  font-weight: 700;
+}
+
+.nb-report-limitations,
+.nb-report-details {
+  border-top: 3px solid #000;
+  padding-top: 20px;
+}
+
+.nb-report-details dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0 24px;
+  margin: 0;
+}
+
+.nb-report-details dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #c9d2cc;
+  padding-block: 6px;
+  min-width: 0;
+}
+
+.nb-report-details dt {
+  font-weight: 700;
+}
+
+.nb-report-details dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .nb-filters {
@@ -1219,61 +1447,26 @@ body {
   }
 }
 
-.nb-report .nb-section {
-  padding-block: 1.25rem;
-}
+/* Report rhythm: one scale, one spacing, no block disconnected from the previous one. */
 .nb-summary-links {
-  display: grid;
-  gap: 4px;
-  margin-block: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
 }
 .nb-summary-links a {
   min-height: 44px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  border: 2px solid #000;
+  background: #fff;
+  padding: 8px 14px;
   font-weight: 700;
+  font-size: 0.9rem;
+  text-decoration: none;
 }
-.nb-report .nb-audit-list {
-  padding-left: 0;
-  list-style: none;
-}
-.nb-report .nb-report-top h1 {
-  margin-block: 8px;
-}
-.nb-report .nb-report-top p {
-  margin-block: 8px;
-  font-size: 0.85rem;
-}
-.nb-report .nb-report-top {
-  gap: 8px;
-}
-.nb-report #report-title {
-  margin-block: 8px;
-}
-.nb-report .nb-lead {
-  margin-block: 8px;
-}
-.nb-report .nb-coverage p {
-  font-size: 0.85rem;
-}
-.nb-report-highlights h3 {
-  font-size: 1.1rem;
-  margin-block: 0 8px;
-}
-.nb-report-highlights .nb-audit summary small {
-  display: none;
-}
-.nb-report-highlights .nb-audit[open] summary small {
-  display: block;
-}
-.nb-more-aspects > summary {
-  min-height: 44px;
-  padding-block: 10px;
-  cursor: pointer;
-  font-weight: 700;
-}
-.nb-report-highlights .nb-audit {
-  margin-block: 8px;
+.nb-summary-links a:hover {
+  background: var(--nb-sage);
 }
 .nb-report a {
   overflow-wrap: anywhere;
@@ -1282,36 +1475,66 @@ body {
 .nb-report .nb-audit-outcome {
   white-space: normal;
 }
+.nb-more-aspects > summary {
+  min-height: 44px;
+  padding-block: 10px;
+  cursor: pointer;
+  font-weight: 700;
+}
+/* The two columns are previews of the full report: compact rows, no second card layer. */
+.nb-report-highlights {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+.nb-report-highlights > section {
+  min-width: 0;
+}
+.nb-report-highlights .nb-audit {
+  margin-block: 8px;
+  box-shadow: none;
+}
 .nb-report-highlights .nb-audit summary {
   flex-wrap: wrap;
-  padding: 12px;
+  padding: 12px 14px;
   gap: 8px;
 }
 .nb-report-highlights .nb-audit-head {
-  flex-basis: 80%;
+  flex-basis: 78%;
 }
 .nb-report-highlights .nb-audit summary strong {
-  font-size: 1.1rem;
+  font-size: 1.05rem;
 }
-.nb-report .nb-coverage {
-  margin-top: 0;
+.nb-report-highlights .nb-audit summary small {
+  display: none;
+}
+.nb-report-highlights .nb-audit[open] summary small {
+  display: block;
+}
+.nb-report-highlights .nb-audit-body {
+  padding: 8px 14px 18px;
+}
+.nb-report-prompt .nb-button-row {
+  margin-block: 4px 0;
+}
+.nb-prompt {
+  display: block;
+  inline-size: 100%;
+  max-block-size: 26rem;
+  overflow: auto;
+  box-sizing: border-box;
+  margin-block: 16px 0;
   padding: 16px;
-}
-.nb-report .nb-coverage h2 {
-  font-size: 1.15rem;
-  margin-block: 8px;
-}
-.nb-report .nb-coverage p {
-  margin-block: 8px;
-}
-.nb-report .nb-kpis > div {
-  padding: 10px;
-}
-.nb-report .nb-kpis strong {
-  font-size: 1.75rem;
-}
-.nb-report .nb-kpis span {
-  margin-top: 6px;
+  border: 2px solid #000;
+  background: #fff;
+  color: #000;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
 }
 .nb-scan-page .nb-header-cta {
   display: block;
@@ -1324,39 +1547,6 @@ body {
 }
 .nb-scan-page.nb-offset {
   padding-top: 0;
-}
-.nb-report .nb-report-top h1 {
-  font-size: clamp(1.7rem, 4vw, 3rem);
-}
-.nb-report #report-title {
-  font-size: 1.5rem;
-}
-.nb-report .nb-lead {
-  font-size: 1rem;
-}
-.nb-report .nb-kpis {
-  margin-block: 1rem;
-}
-.nb-report-highlights {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.25rem;
-  align-items: start;
-}
-.nb-report-highlights > section {
-  min-width: 0;
-}
-.nb-prompt {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  margin-block: 1rem;
-  padding: 1rem;
-  border: 3px solid black;
-  background: white;
-  font: inherit;
-  resize: vertical;
 }
 .nb-scan-phases {
   display: grid;
@@ -1378,8 +1568,59 @@ body {
   display: block;
   margin-top: 0.5rem;
 }
+
+@media (max-width: 1100px) {
+  .nb-report-highlights {
+    gap: 18px;
+  }
+  .nb-report-facts {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 800px) {
+  .nb-report-shell {
+    inline-size: calc(100% - 40px);
+    padding-block: 24px 48px;
+    gap: 22px;
+  }
   .nb-report-highlights {
     grid-template-columns: 1fr;
+  }
+  .nb-report-head {
+    align-items: flex-start;
+  }
+  .nb-report-actions .nb-button {
+    flex: 1 1 auto;
+  }
+  .nb-report-details dl {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .nb-report-shell {
+    inline-size: calc(100% - 32px);
+  }
+  .nb-report-head h1 {
+    font-size: 1.45rem;
+  }
+  .nb-report-meta span {
+    font-size: 0.75rem;
+    padding-inline: 10px;
+  }
+  .nb-report-actions .nb-button {
+    flex: 1 1 100%;
+  }
+  .nb-report-summary,
+  .nb-report-prompt,
+  .nb-report-coverage {
+    padding: 16px;
+  }
+  .nb-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .nb-summary-links a {
+    inline-size: 100%;
   }
 }

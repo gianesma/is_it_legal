@@ -19,6 +19,7 @@ import { SUPPORTED_COUNTRIES } from "../lib/scan-ui/countries";
 import type { TargetMarketSelection } from "../lib/scan-ui/countries";
 import { MarketSelector } from "../lib/scan-ui/market-selector";
 import { SCAN_PHASE_LABELS } from "../lib/scan-ui/summary";
+import { Ticker } from "../lib/scan-ui/ticker-band";
 
 type Flow =
   | { kind: "idle" }
@@ -55,7 +56,6 @@ export default function HomePage() {
   const [marketCodes, setMarketCodes] = useState<string[]>([]);
   const [worldwide, setWorldwide] = useState(false);
   const [flow, setFlow] = useState<Flow>({ kind: "idle" });
-  const [paused, setPaused] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
@@ -163,25 +163,7 @@ export default function HomePage() {
           </div>
         </section>
 
-        <div className="nb-dark nb-marquee">
-          <div style={{ animationPlayState: paused ? "paused" : undefined }}>
-            {[0, 1].map((copy) => (
-              <span key={copy} aria-hidden={copy === 1 ? true : undefined}>
-                {CONTROLS.map(([, title]) => (
-                  <span key={title}>✳ {title}</span>
-                ))}
-              </span>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="nb-motion-button"
-            aria-pressed={paused}
-            onClick={() => setPaused(!paused)}
-          >
-            {paused ? "Riprendi animazione" : "Pausa animazione"}
-          </button>
-        </div>
+        <Ticker items={CONTROLS.map(([, title]) => title)} />
 
         <section id="fuoco" className="nb-wrap nb-section">
           <div className="nb-section-head">

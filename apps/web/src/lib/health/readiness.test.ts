@@ -21,6 +21,32 @@ describe("web readiness", () => {
     expect(await check()).toBe(false);
     expect(checkDatabase).not.toHaveBeenCalled();
   });
+  it("refuses, fail-closed, a production API without rate limiting", async () => {
+    const checkDatabase = vi.fn(async () => true);
+    const check = createScanReadinessCheck({
+      env: () => ({
+        NODE_ENV: "production",
+        SCAN_API_ENABLED: "true",
+        SCAN_RATE_LIMIT_ENABLED: "false",
+      }),
+      checkDatabase,
+    });
+    expect(await check()).toBe(false);
+    expect(checkDatabase).not.toHaveBeenCalled();
+  });
+  it("probes the shared pool for a production API with rate limiting enabled", async () => {
+    const checkDatabase = vi.fn(async () => true);
+    const check = createScanReadinessCheck({
+      env: () => ({
+        NODE_ENV: "production",
+        SCAN_API_ENABLED: "true",
+        SCAN_RATE_LIMIT_ENABLED: "true",
+      }),
+      checkDatabase,
+    });
+    expect(await check()).toBe(true);
+    expect(checkDatabase).toHaveBeenCalledOnce();
+  });
   it("follows the database probe when enabled and recovers on retry", async () => {
     const probe = vi.fn();
     probe.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
