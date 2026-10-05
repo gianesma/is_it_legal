@@ -1,4 +1,8 @@
-# Font dell’anteprima
+# Font dell’interfaccia
+
+Tipografia di produzione (self-hosted, nessuna CDN a runtime): Cabinet Grotesk per titoli e
+display, Satoshi per testo e interfaccia. Caricati da `apps/web/src/app/layout.tsx` con
+`next/font/local`; i file vivono in questa cartella e sono gli unici utilizzati dall’app.
 
 Cabinet Grotesk e Satoshi sono font di Indian Type Foundry distribuiti ufficialmente da [Fontshare](https://www.fontshare.com/). Licenza: [ITF Free Font License, versione 2.0, 17 agosto 2026](https://www.fontshare.com/licenses/itf-ffl), verificata il 26 settembre 2026. Uso personale e commerciale gratuito; self-hosting per il proprio sito/app espressamente consentito. Attribuzione facoltativa. Nessun acquisto, CDN runtime, modifica, conversione o subsetting dei file.
 

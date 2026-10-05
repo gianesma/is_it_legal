@@ -1,17 +1,24 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
- * Source-level guards for the production Modern Product surface: the real submit flow, the
- * unchanged payload wiring, the report pipeline, the responsive/print structure and the shared
- * primitive set. These tests protect the invariants without running the Next runtime.
+ * Source-level guards for the production surface: the real submit flow, the unchanged payload
+ * wiring, the report pipeline, the promoted Neo-Brutalist direction, the self-hosted typography
+ * and the responsive/print structure. These tests protect the invariants without running the
+ * Next runtime.
+ *
+ * The direction was promoted from the approved experimental preview; the demonstration code of
+ * that preview is gone, so every guard below asserts a production surface, never a mock-up.
  */
 
 const read = (relative: string) =>
   readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
 
 const page = read("page.tsx");
+const scanPage = read("../lib/scan-ui/scan-page-client.tsx");
 const layout = read("layout.tsx");
 const globals = read("globals.css");
 const presenter = read("../lib/scan-ui/report-presenter.tsx");
@@ -19,6 +26,7 @@ const viewModel = read("../lib/scan-ui/report-view.ts");
 const summary = read("../lib/scan-ui/summary.ts");
 const ui = read("../../../../packages/ui/src/index.tsx");
 const preview = read("preview/page.tsx") + read("preview/preview-report-client.tsx");
+const fontsDir = fileURLToPath(new URL("../fonts/", import.meta.url));
 
 describe("production homepage keeps the real scan flow", () => {
   it("submits with the unchanged payload and idempotency key", () => {
@@ -29,13 +37,13 @@ describe("production homepage keeps the real scan flow", () => {
   });
 
   it("keeps polling, timeout, retry and the failure messages", () => {
-    expect(page).toContain("watchScan");
-    expect(page).toContain("readScan");
-    expect(page).toContain("Aggiorna stato");
-    expect(page).toContain(
+    expect(scanPage).toContain("watchScan");
+    expect(scanPage).toContain("readScan");
+    expect(scanPage).toContain("Aggiorna stato");
+    expect(scanPage).toContain(
       "La verifica richiede più tempo del previsto ed è stata interrotta qui.",
     );
-    expect(page).toContain("La scansione richiesta non è più disponibile.");
+    expect(scanPage).toContain("notFound()");
     expect(page).toContain("Servizio temporaneamente non disponibile. Riprova più tardi.");
     expect(page).toContain("Le scansioni non sono ancora disponibili su questa istanza.");
   });
@@ -44,6 +52,16 @@ describe("production homepage keeps the real scan flow", () => {
     expect(page).toContain('from "../lib/scan-ui/market-selector"');
     expect(page).toContain("Paesi o mercati di destinazione");
     expect(page).toContain("Avvia scansione");
+  });
+
+  it("renders the report from the live resource, never from demonstration data", () => {
+    // The homepage hands the real terminal resource to the report, and the hero console mirrors
+    // the same flow state. The public fixture is reachable only from the dev-only preview route.
+    expect(scanPage).toMatch(/<ReportView\s+resource=\{resource\}/);
+    expect(page).not.toContain("ReportView");
+    expect(page).toContain("router.push(`/scans/");
+    expect(page).not.toContain("preview-fixture");
+    expect(presenter).not.toContain("preview-fixture");
   });
 });
 
@@ -55,14 +73,15 @@ describe("production report keeps the presentation pipeline", () => {
     expect(presenter).toContain("reportDownloadFilename");
     expect(presenter).toContain("serializeReportPayload");
     expect(presenter).toContain("Nuova scansione");
-    expect(presenter).toContain("Scarica report (JSON)");
+    expect(presenter).toContain("Scarica dati (JSON)");
   });
 
   it("keeps the neutral static-absence category and the partial-first notice", () => {
     expect(presenter).toContain("not_observed_static");
     expect(presenter).toContain("presentationCounts");
     expect(presenter).toContain("La raccolta delle osservazioni non è completa");
-    expect(presenter).toContain("Raccolta parziale");
+    // The badge is written in the approved uppercase literals, like every other badge.
+    expect(presenter).toContain("RACCOLTA PARZIALE");
   });
 
   it("counts rows, filters and KPIs from the exclusive derived list, never from raw counts", () => {
@@ -94,7 +113,7 @@ describe("production report keeps the presentation pipeline", () => {
   });
 });
 
-describe("shared Modern primitives", () => {
+describe("shared primitives", () => {
   it("exposes the production primitive set", () => {
     for (const name of [
       "PillHeader",
@@ -135,78 +154,167 @@ describe("shared Modern primitives", () => {
     ])
       expect(ui).not.toContain(`export function ${gone}`);
   });
+
+  it("carries the classification on the DOM so the exclusive counts are assertable", () => {
+    // The presentation outcome is a machine-readable attribute, not only a colour or a label.
+    expect(ui).toContain("data-outcome={outcomeKey}");
+    expect(presenter).toContain("outcomeKey={card.presentationOutcome}");
+  });
+});
+
+describe("promoted Neo-Brutalist direction", () => {
+  it("keeps the approved palette and the hard, blur-less geometry", () => {
+    expect(globals).toContain("--nb-yellow: #ffe17c");
+    expect(globals).toContain("--nb-charcoal: #171e19");
+    expect(globals).toContain("--nb-sage: #b7c6c2");
+    expect(globals).toContain("border: 2px solid #000");
+    expect(globals).toContain("box-shadow: 4px 4px 0 #000");
+    expect(globals).toContain("box-shadow: 8px 8px 0 #000");
+    expect(globals).toContain("box-shadow: 12px 12px 0 #000");
+    // A blur radius would soften the direction: no shadow may carry a non-zero one.
+    expect(globals).not.toMatch(/box-shadow:[^;]*\d+px\s+\d+px\s+(?!0)\d+px/);
+  });
+
+  it("gives buttons physical pressure instead of a colour-only change", () => {
+    expect(globals).toContain("transform: translate(4px, 4px)");
+    expect(globals).toContain("box-shadow: 0 0 0 #000");
+  });
+
+  it("keeps the class vocabulary a single global source of truth for both packages", () => {
+    // packages/ui is compiled by tsc and cannot consume a CSS Module, so the design system is
+    // global and the primitives are styled by it: the contract is one shared stylesheet.
+    expect(globals).toContain('@source "../../../../packages/ui/src"');
+    for (const cls of ["nb-root", "nb-wrap", "nb-section", "nb-yellow", "nb-sage", "nb-dark"])
+      expect(globals).toContain(`.${cls}`);
+    expect(page).toContain("nb-root");
+    expect(presenter).toContain("nb-report");
+  });
 });
 
 describe("responsive structure", () => {
-  it("prevents horizontal overflow at narrow widths", () => {
-    expect(presenter).toContain("break-all");
-    expect(presenter).toContain("min-w-0");
-    expect(page).toContain("break-words");
-    expect(page).toContain("flex-wrap");
-    expect(page).toContain("sm:grid-cols-2");
-    expect(page).toContain("sm:col-span-2");
-    // The toolbar and the filters wrap instead of scrolling sideways.
-    expect(presenter).toContain("flex-wrap");
-    // The KPI grid stays at two columns on the narrowest phones and never forces a wide grid.
-    expect(presenter).toContain("grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7");
-    expect(ui).toContain("break-words");
+  it("collapses the composition at the approved breakpoints instead of scrolling sideways", () => {
+    for (const breakpoint of [
+      "@media (max-width: 1100px)",
+      "@media (max-width: 800px)",
+      "@media (max-width: 480px)",
+    ])
+      expect(globals).toContain(breakpoint);
+    // The multi-column compositions become a single column, and the header wraps.
+    expect(globals).toContain("grid-template-columns: 1fr");
+    expect(globals).toContain("flex-wrap: wrap");
+    // The container is fluid at every width, with a narrower gutter on phones.
+    expect(globals).toContain("width: min(100% - 80px, 1280px)");
+    expect(globals).toContain("inline-size: calc(100% - 56px)");
+    expect(globals).toContain("inline-size: calc(100% - 40px)");
   });
 
-  it("never hard-codes a pixel width that could overflow a 320px viewport", () => {
+  it("lets long hostnames, URLs and country names break instead of widening the page", () => {
+    // Long unbroken strings wrap anywhere, and flex/grid children may shrink below content size.
+    expect(globals).toContain("overflow-wrap: anywhere");
+    expect(globals).toContain("min-width: 0");
+    expect(globals).toContain("word-break: break-all");
+    // The report body is never clipped into a single unwrappable line.
+    expect(ui).not.toContain("truncate");
+  });
+
+  it("never hard-codes a fixed pixel width that could overflow a 320px viewport", () => {
     for (const source of [page, layout, globals, presenter, viewModel, ui]) {
       expect(source).not.toMatch(/[ "'](?:min-)?w-\[\d+px\]/);
-      expect(source).not.toMatch(/(?:min-)?width:\s*\d+px/);
+      // `max-width` and media queries are the tools that *prevent* overflow, so only
+      // unconditional and minimum widths are forbidden here.
+      expect(source).not.toMatch(/(?<!max-)(?:min-)?width:\s*\d+px/);
     }
   });
 
   it("keeps every interactive control at a 44px touch target with a visible focus ring", () => {
-    expect(ui).not.toMatch(/min-h-(?:9|10)\b/);
-    expect(ui).toContain('sm: "min-h-11');
-    expect(ui).toContain('lg: "min-h-12');
-    expect(ui).toContain("focus-visible:outline-2 focus-visible:outline-offset-2");
-    expect(globals).toContain(":focus-visible");
-    // The homepage CTA is a real target, not a 32px pill.
-    expect(page).toContain("inline-flex min-h-11 items-center rounded-full bg-indigo-600");
+    expect(globals).toContain("min-height: 44px");
+    expect(globals).toContain("min-height: 48px");
+    expect(globals).not.toMatch(/min-height:\s*(?:[1-3]\d|4[0-3])px/);
+    expect(globals).toContain(".nb-root :focus-visible");
+    expect(globals).toContain("outline: 3px solid #000");
+    // On the dark surfaces the ring inverts rather than disappearing.
+    expect(globals).toContain("outline-color: #fff");
     // Colour is never the only indicator: every row and every segment carries its label.
     expect(presenter).toContain("outcome={card.outcomeLabel}");
-    expect(presenter).toContain("label={FILTER_LABELS[key]}");
-    expect(ui).not.toContain("truncate");
-  });
-
-  it("self-hosts Inter through next/font in the app shell", () => {
-    expect(layout).toContain('from "next/font/google"');
-    expect(layout).toContain("Inter(");
-    expect(layout).toContain('variable: "--font-inter"');
-    expect(layout).toContain('display: "swap"');
-    expect(layout).toContain("className={inter.variable}");
-    expect(globals).toContain("var(--font-inter)");
-  });
-
-  it("keeps reduced-motion and print rules in the global styles", () => {
-    expect(globals).toContain("prefers-reduced-motion");
-    expect(globals).toContain(".no-print");
-    expect(globals).toContain('[data-expandable="content"][hidden]');
-    expect(globals).toContain("var(--font-inter)");
-  });
-
-  it("prints an essential report: chrome hidden, summary inked, details open, sources shown", () => {
-    // The dark KPI panel would print white-on-white: on paper it becomes a light surface.
-    expect(globals).toContain('[data-print-surface="summary"]');
-    // Closed disclosures print their content and source links print their URL.
-    expect(globals).toContain("details[data-expandable]:not([open])");
-    expect(globals).toContain('a[href^="http"]::after');
-    // Important sections are never cut across pages.
-    expect(globals).toContain("break-inside: avoid");
-    expect(globals).toContain("break-after: avoid");
-    // The interactive chrome is marked not to print; the report body keeps hostname and metadata.
-    expect(presenter).toContain('data-print-surface="summary"');
-    expect(presenter).toContain("no-print");
-    expect(presenter).toContain("{model.hostname ??");
-    expect(presenter).toContain("model.catalogVersion");
+    expect(presenter).toContain("label: FILTER_LABELS[key]");
   });
 });
 
-describe("the visual lab is gone", () => {
+describe("self-hosted typography", () => {
+  it("ships exactly the two approved WOFF2 files from a production location", () => {
+    expect(existsSync(join(fontsDir, "cabinet-grotesk-variable.woff2"))).toBe(true);
+    expect(existsSync(join(fontsDir, "satoshi-variable.woff2"))).toBe(true);
+  });
+
+  it("keeps the verified bytes and the documented provenance", () => {
+    const sha256 = (name: string) =>
+      createHash("sha256")
+        .update(readFileSync(join(fontsDir, name)))
+        .digest("hex");
+    expect(sha256("cabinet-grotesk-variable.woff2")).toBe(
+      "8d5d1213c3913508dcf8b2c76c8c0a91a559529736fab33ad89a5c7030a1d8d9",
+    );
+    expect(sha256("satoshi-variable.woff2")).toBe(
+      "e739aff9b4d02c264341d6d4872edcda28e79373aeda936f659566a1cd3eb47f",
+    );
+    const readme = read("../fonts/README.md");
+    expect(readme).toContain("8d5d1213c3913508dcf8b2c76c8c0a91a559529736fab33ad89a5c7030a1d8d9");
+    expect(readme).toContain("e739aff9b4d02c264341d6d4872edcda28e79373aeda936f659566a1cd3eb47f");
+    expect(readme).toContain("ITF Free Font License");
+  });
+
+  it("loads them through next/font/local and never from a runtime CDN", () => {
+    expect(layout).toContain('from "next/font/local"');
+    expect(layout).not.toContain("next/font/google");
+    expect(layout).toContain("cabinet-grotesk-variable.woff2");
+    expect(layout).toContain("satoshi-variable.woff2");
+    expect(layout).toContain('display: "swap"');
+    for (const source of [page, layout, globals, presenter, ui])
+      expect(source).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.fontshare\.com/);
+  });
+
+  it("actually applies the loaded families to the shipped surfaces", () => {
+    expect(layout).toContain('variable: "--font-display"');
+    expect(layout).toContain('variable: "--font-body"');
+    expect(layout).toContain("cabinetGrotesk.variable");
+    expect(layout).toContain("satoshi.variable");
+    // Titles use the display family, body and interface the body family, with a sans fallback.
+    expect(globals).toContain("font-family: var(--font-display)");
+    expect(globals).toContain("font-family: var(--font-body)");
+    expect(globals).toContain("var(--font-body), ui-sans-serif");
+  });
+});
+
+describe("motion, focus and print", () => {
+  it("honours reduced motion", () => {
+    expect(globals).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(globals).toContain("animation: none !important");
+  });
+
+  it("has no print path and downloads a real PDF", () => {
+    expect(presenter).not.toContain("window.print");
+    expect(presenter).not.toMatch(/>\s*Stampa\s*</);
+    expect(presenter).toContain("Scarica report (PDF)");
+    expect(presenter).toContain("/report.pdf");
+  });
+});
+
+describe("the experimental preview is gone", () => {
+  it("has no /neo-preview route left to serve", () => {
+    expect(existsSync(fileURLToPath(new URL("neo-preview", import.meta.url)))).toBe(false);
+  });
+
+  it("keeps no preview component, gate or direction toggle in the production surfaces", () => {
+    for (const source of [page, layout, globals, presenter, viewModel, summary, preview, ui])
+      expect(source).not.toMatch(/neo-preview|neoPreview|SCAN_NEO_PREVIEW/);
+  });
+
+  it("keeps /preview development-only, behind the explicit opt-in", () => {
+    expect(preview).toContain('process.env.NODE_ENV !== "development"');
+    expect(preview).toContain('process.env.SCAN_PREVIEW_REPORT !== "1"');
+    expect(preview).toContain("notFound()");
+  });
+
   it("has no design-lab route left to serve", () => {
     expect(existsSync(fileURLToPath(new URL("design-lab", import.meta.url)))).toBe(false);
   });

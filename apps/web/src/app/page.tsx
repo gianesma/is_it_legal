@@ -3,33 +3,27 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { AUDIT_DISCLAIMER, PRODUCT_NAME } from "@site-compliance/shared";
-import type { ScanResourceV1 } from "@site-compliance/shared/scan-api-v1";
+import { useRouter } from "next/navigation";
 import {
   Alert,
   BrandGlyph,
   Button,
   Field,
-  PhaseChips,
   PillHeader,
-  ProgressTrack,
   Select,
   StatusPill,
   TextInput,
 } from "@site-compliance/ui";
-import { readScan, submitScan } from "../lib/scan-ui/client";
-import { watchScan } from "../lib/scan-ui/polling";
+import { submitScan } from "../lib/scan-ui/client";
 import { SUPPORTED_COUNTRIES } from "../lib/scan-ui/countries";
 import type { TargetMarketSelection } from "../lib/scan-ui/countries";
 import { MarketSelector } from "../lib/scan-ui/market-selector";
-import { isTerminalScan, SCAN_PHASE_LABELS, SCAN_STATUS_LABELS } from "../lib/scan-ui/summary";
-import { ReportView } from "../lib/scan-ui/report-presenter";
+import { SCAN_PHASE_LABELS } from "../lib/scan-ui/summary";
 
 type Flow =
   | { kind: "idle" }
   | { kind: "submitting" }
-  | { kind: "watching"; resource: ScanResourceV1 | null }
-  | { kind: "done"; resource: ScanResourceV1 }
-  | { kind: "message"; level: "info" | "error"; text: string; scanId?: string };
+  | { kind: "message"; level: "info" | "error"; text: string };
 
 /** Scan lifecycle progression, shared by the status area. */
 const PHASE_ORDER = [
@@ -40,76 +34,39 @@ const PHASE_ORDER = [
   "finalizing",
 ] as const;
 
-function phaseIndexOf(phase: string): number {
-  const index = PHASE_ORDER.indexOf(phase as (typeof PHASE_ORDER)[number]);
-  return index === -1 ? 0 : index;
-}
+/** What the scanner observes — the field of observation, stated before any run. */
+const CONTROLS = [
+  ["↗", "HTTPS", "Trasporto, connessione TLS e presenza di HSTS."],
+  ["▤", "Privacy", "Reperibilità dei riferimenti privacy nel contenuto statico."],
+  ["◉", "Cookie", "Segnali statici delle interfacce di consenso, da verificare manualmente."],
+  [
+    "▦",
+    "Dati aziendali",
+    "Indicatori documentali osservabili, senza verificarne l’adeguatezza legale.",
+  ],
+  ["⌑", "Moduli", "Riferimenti privacy, scelte marketing e configurazione statica di invio."],
+  ["≡", "Evidenze", "Osservazioni, valutazioni e limitazioni tenute distinte."],
+] as const;
 
 export default function HomePage() {
+  const router = useRouter();
   const [url, setUrl] = useState("");
-  const [operatorCountry, setOperatorCountry] = useState("IT");
+  const [operatorCountry, setOperatorCountry] = useState("");
   const [marketCodes, setMarketCodes] = useState<string[]>([]);
   const [worldwide, setWorldwide] = useState(false);
   const [flow, setFlow] = useState<Flow>({ kind: "idle" });
+  const [paused, setPaused] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
 
-  function startOver() {
-    controllerRef.current?.abort();
-    setFlow({ kind: "idle" });
-  }
-
-  const busy = flow.kind === "submitting" || flow.kind === "watching";
+  const busy = flow.kind === "submitting";
   const canSubmit =
     url.trim() !== "" && operatorCountry !== "" && (worldwide || marketCodes.length > 0) && !busy;
 
   const selection: TargetMarketSelection = worldwide
     ? { kind: "worldwide" }
     : { kind: "countries", codes: marketCodes };
-
-  async function startWatching(scanId: string) {
-    controllerRef.current?.abort();
-    const controller = new AbortController();
-    controllerRef.current = controller;
-    setFlow({ kind: "watching", resource: null });
-    const outcome = await watchScan((signal) => readScan(scanId, { signal }), isTerminalScan, {
-      signal: controller.signal,
-      onUpdate: (resource) => setFlow({ kind: "watching", resource }),
-    });
-    if (controller.signal.aborted) return;
-    switch (outcome.kind) {
-      case "terminal":
-        setFlow({ kind: "done", resource: outcome.resource });
-        break;
-      case "not_found":
-        setFlow({
-          kind: "message",
-          level: "error",
-          text: "La scansione richiesta non è più disponibile.",
-        });
-        break;
-      case "timeout":
-        // Never resubmits: the stored scanId lets the user refresh the same job.
-        setFlow({
-          kind: "message",
-          level: "info",
-          text: "La verifica richiede più tempo del previsto ed è stata interrotta qui. Lo stato della scansione non è andato perso.",
-          scanId,
-        });
-        break;
-      case "cancelled":
-        break;
-      case "error":
-        setFlow({
-          kind: "message",
-          level: "error",
-          text: "Servizio temporaneamente non disponibile. Riprova più tardi.",
-          scanId,
-        });
-        break;
-    }
-  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -127,7 +84,7 @@ export default function HomePage() {
     if (controller.signal.aborted) return;
     switch (result.kind) {
       case "accepted":
-        await startWatching(result.scanId);
+        router.push(`/scans/${encodeURIComponent(result.scanId)}`);
         break;
       case "problem":
         setFlow({
@@ -156,226 +113,339 @@ export default function HomePage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#fdfdfc] text-zinc-900">
+    <div className="nb-root nb-offset">
+      <a className="nb-skip" href="#contenuto">
+        Salta al contenuto
+      </a>
+
       <PillHeader
         brand={
           <>
-            <BrandGlyph className="h-4 w-4 text-indigo-600" />
-            <span className="text-sm font-semibold">{PRODUCT_NAME}</span>
+            <BrandGlyph />
+            <span>{PRODUCT_NAME}</span>
           </>
         }
         nav={
           <>
-            <a href="#scansione" className="hover:text-zinc-900">
-              Verifica
-            </a>
-            <a href="#servizio" className="hover:text-zinc-900">
-              Come funziona
-            </a>
-            <span className="text-zinc-400">analisi tecnica dei requisiti web</span>
+            <a href="#scansione">Verifica</a>
+            <a href="#metodo">Come funziona</a>
           </>
         }
         action={
-          <a
-            href="#scansione"
-            className="inline-flex min-h-11 items-center rounded-full bg-indigo-600 px-4 text-sm font-medium text-white transition-colors hover:bg-indigo-700"
-          >
-            Avvia verifica
+          <a className="nb-button nb-button-black" href="#scansione">
+            Avvia verifica ↗
           </a>
         }
       />
 
-      <main className="mx-auto max-w-5xl px-4">
-        <section className="no-print pb-28 pt-14 text-center sm:pt-16">
-          <span className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">
-            osservazioni tecniche · nessun verdetto legale
-          </span>
-          <h1 className="mx-auto mt-5 max-w-2xl break-words text-4xl font-bold leading-tight tracking-tight sm:text-5xl">
-            Verifica il sito in pochi secondi, con prove e limiti dichiarati.
-          </h1>
-          <p className="mx-auto mt-4 max-w-xl text-base leading-relaxed text-zinc-500">
-            Audit tecnico di siti web pubblicamente accessibili: fatti osservati, prove, regole
-            applicate e possibili rischi di non conformità, con l&apos;indicazione degli elementi
-            che richiedono una verifica umana.
-          </p>
+      <main id="contenuto">
+        <section className="nb-yellow nb-pattern">
+          <div className="nb-wrap nb-hero">
+            <div>
+              <span className="nb-badge">OSSERVARE. CAPIRE. APPROFONDIRE.</span>
+              <h1>
+                Il tuo sito,
+                <br />
+                sotto <span className="nb-outline">osservazione.</span>
+              </h1>
+              <p className="nb-lead">
+                Dai segnali tecnici alle domande giuste. Esplora HTTPS, documenti e moduli con
+                evidenze leggibili e limiti sempre in chiaro.
+              </p>
+              <div className="nb-button-row">
+                <a className="nb-button nb-button-black" href="#scansione">
+                  Imposta una scansione ↗
+                </a>
+              </div>
+              <p className="nb-fine">Un audit informativo. Nessuna certificazione di conformità.</p>
+            </div>
+            <ScanConsole flow={flow} />
+          </div>
         </section>
 
-        <section id="scansione" className="no-print -mt-20 pb-16">
-          <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-xl shadow-zinc-900/5 sm:p-8">
-            <form onSubmit={onSubmit} className="space-y-5" aria-describedby="scan-status">
-              <div className="grid gap-5 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <Field id="website-url" label="URL del sito">
-                    <TextInput
-                      id="website-url"
-                      name="url"
-                      type="url"
-                      value={url}
-                      onChange={(event) => setUrl(event.target.value)}
-                      placeholder="https://example.com"
-                      autoComplete="url"
-                    />
-                  </Field>
-                </div>
-                <Field id="legal-country" label="Paese della sede legale">
-                  <Select
-                    id="legal-country"
-                    value={operatorCountry}
-                    onChange={(event) => setOperatorCountry(event.target.value)}
-                  >
-                    {SUPPORTED_COUNTRIES.map((country) => (
-                      <option key={country.code} value={country.code}>
-                        {country.name} ({country.code})
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <div>
-                  <p className="mb-1.5 text-sm font-medium text-zinc-700">
-                    Paesi o mercati di destinazione
-                  </p>
-                  <MarketSelector
-                    worldwide={worldwide}
-                    onWorldwideChange={(value) => {
-                      setWorldwide(value);
-                      if (value) setMarketCodes([]);
-                    }}
-                    markets={marketCodes}
-                    onMarketsChange={setMarketCodes}
-                  />
-                </div>
-              </div>
+        <div className="nb-dark nb-marquee">
+          <div style={{ animationPlayState: paused ? "paused" : undefined }}>
+            {[0, 1].map((copy) => (
+              <span key={copy} aria-hidden={copy === 1 ? true : undefined}>
+                {CONTROLS.map(([, title]) => (
+                  <span key={title}>✳ {title}</span>
+                ))}
+              </span>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="nb-motion-button"
+            aria-pressed={paused}
+            onClick={() => setPaused(!paused)}
+          >
+            {paused ? "Riprendi animazione" : "Pausa animazione"}
+          </button>
+        </div>
 
-              <Button
-                type="submit"
-                disabled={!canSubmit}
-                loading={busy}
-                size="lg"
-                className="w-full"
+        <section id="fuoco" className="nb-wrap nb-section">
+          <div className="nb-section-head">
+            <span className="nb-eyebrow">01 / METTERE A FUOCO</span>
+            <h2>
+              Meno supposizioni.
+              <br />
+              Più elementi da leggere.
+            </h2>
+          </div>
+          <div className="nb-two">
+            <article className="nb-card nb-sage">
+              <span className="nb-badge">IL PROBLEMA</span>
+              <h3>Un’assenza non è una risposta.</h3>
+              <p>Una pagina non trovata o un segnale non osservato non dimostrano conformità.</p>
+              <ul>
+                <li>× Il markup statico non racconta tutto.</li>
+                <li>× La raccolta può essere incompleta.</li>
+                <li>× Il contesto richiede giudizio umano.</li>
+              </ul>
+            </article>
+            <article className="nb-card nb-yellow">
+              <span className="nb-badge">IL METODO</span>
+              <h3>Ogni osservazione, nel suo contesto.</h3>
+              <p>Evidenze e valutazioni separate. Un punto di partenza per approfondire.</p>
+              <ul>
+                <li>↗ Fatti osservati e fonti consultabili.</li>
+                <li>↗ Limiti visibili prima delle conclusioni.</li>
+                <li>↗ Suggerimenti per la revisione manuale.</li>
+              </ul>
+            </article>
+          </div>
+        </section>
+
+        <section id="campo" className="nb-yellow nb-section">
+          <div className="nb-wrap">
+            <div className="nb-section-head">
+              <span className="nb-eyebrow">02 / CAMPO DI OSSERVAZIONE</span>
+              <h2>
+                Cosa guardiamo.
+                <br />E cosa resta da verificare.
+              </h2>
+            </div>
+            <div className="nb-three">
+              {CONTROLS.map(([icon, title, description]) => (
+                <article className="nb-card" key={title}>
+                  <span className="nb-icon" aria-hidden="true">
+                    {icon}
+                  </span>
+                  <h3>{title}</h3>
+                  <p>{description}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section id="metodo" className="nb-dark nb-section">
+          <div className="nb-wrap">
+            <span className="nb-eyebrow">03 / COME FUNZIONA</span>
+            <h2>Un percorso leggibile.</h2>
+            <div className="nb-three">
+              {[
+                [
+                  "01",
+                  "Dichiara il contesto",
+                  "URL, sede legale e mercati: valori espliciti, mai dedotti dal dominio.",
+                ],
+                [
+                  "02",
+                  "Osserva i passaggi",
+                  "Attesa, raccolta, valutazione e finalizzazione. Senza percentuali arbitrarie.",
+                ],
+                [
+                  "03",
+                  "Approfondisci il report",
+                  "Leggi evidenze, criticità e limiti. Valuta cosa richiede una revisione qualificata.",
+                ],
+              ].map(([n, title, text]) => (
+                <article className="nb-step" key={n}>
+                  <span>{n}</span>
+                  <h3>{title}</h3>
+                  <p>{text}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section id="lavoro" className="nb-wrap nb-section">
+          <span className="nb-eyebrow">04 / DAL REPORT AL LAVORO</span>
+          <h2>Uno strumento. Più letture.</h2>
+          <div className="nb-three">
+            {[
+              [
+                "ESPLORAZIONE TECNICA",
+                "Individuare i segnali",
+                "Esaminare trasporto, documenti e moduli nel perimetro raccolto.",
+              ],
+              [
+                "REVISIONE MANUALE",
+                "Preparare le domande",
+                "Organizzare gli aspetti da approfondire con una persona qualificata.",
+              ],
+              [
+                "DOCUMENTAZIONE",
+                "Conservare il contesto",
+                "Consultare fonti e limitazioni, stampare il report o scaricarne il JSON.",
+              ],
+            ].map(([tag, title, text], i) => (
+              <article
+                key={tag}
+                className={`nb-card ${i === 0 ? "nb-sage" : i === 1 ? "nb-yellow" : "nb-dark"}`}
               >
+                <span className="nb-badge">{tag}</span>
+                <h3>{title}</h3>
+                <p>{text}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section id="principi" className="nb-sage nb-section">
+          <div className="nb-wrap">
+            <span className="nb-eyebrow">05 / PRINCIPI, NON PROMESSE</span>
+            <h2>Limiti chiari. Fin dall’inizio.</h2>
+            <div className="nb-three">
+              {[
+                [
+                  "Scansione passiva",
+                  "Nessuna compilazione o invio di moduli. Nessun accesso autenticato.",
+                ],
+                [
+                  "Dati minimizzati",
+                  "Le evidenze pubbliche non includono HTML grezzo, cookie o valori dei campi.",
+                ],
+                [
+                  "Nessuna AI runtime",
+                  "Controlli deterministici. Nessun modello AI durante le scansioni.",
+                ],
+              ].map(([title, text]) => (
+                <article className="nb-card nb-asymmetric" key={title}>
+                  <span aria-hidden="true">✳</span>
+                  <h3>{title}</h3>
+                  <p>{text}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section id="scansione" className="nb-yellow nb-pattern nb-section">
+          <div className="nb-wrap nb-two">
+            <div>
+              <span className="nb-eyebrow">06 / IL PUNTO DI PARTENZA</span>
+              <h2>
+                Partiamo
+                <br />
+                dal contesto.
+              </h2>
+              <p className="nb-lead">
+                Tre dichiarazioni esplicite per definire l’ambito dell’osservazione.
+              </p>
+              <p>{AUDIT_DISCLAIMER}</p>
+            </div>
+
+            <form className="nb-card" onSubmit={onSubmit}>
+              <h3>Imposta la scansione</h3>
+              <Field id="website-url" label="URL del sito">
+                <TextInput
+                  id="website-url"
+                  name="url"
+                  type="url"
+                  value={url}
+                  onChange={(event) => setUrl(event.target.value)}
+                  placeholder="https://example.com"
+                  autoComplete="url"
+                  required
+                />
+              </Field>
+              <Field id="legal-country" label="Paese della sede legale">
+                <Select
+                  id="legal-country"
+                  value={operatorCountry}
+                  onChange={(event) => setOperatorCountry(event.target.value)}
+                  required
+                >
+                  <option value="">Seleziona il paese</option>
+                  {SUPPORTED_COUNTRIES.map((country) => (
+                    <option key={country.code} value={country.code}>
+                      {country.name} ({country.code})
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <fieldset>
+                <legend>Paesi o mercati di destinazione</legend>
+                <MarketSelector
+                  worldwide={worldwide}
+                  onWorldwideChange={(value) => {
+                    setWorldwide(value);
+                    if (value) setMarketCodes([]);
+                  }}
+                  markets={marketCodes}
+                  onMarketsChange={setMarketCodes}
+                />
+              </fieldset>
+
+              <Button type="submit" disabled={!canSubmit} loading={busy} size="lg">
                 {busy ? "Scansione in corso…" : "Avvia scansione"}
               </Button>
-              <p className="text-center text-xs leading-relaxed text-zinc-400">
-                {AUDIT_DISCLAIMER}
-              </p>
+              <p className="nb-fine">{AUDIT_DISCLAIMER}</p>
 
-              <div id="scan-status" aria-live="polite" className="text-sm text-zinc-600">
+              <div id="scan-status" aria-live="polite">
                 {flow.kind === "submitting" && (
-                  <div className="flex items-center justify-center gap-3 py-2">
+                  <p>
                     <StatusPill state="running" label="Invio della richiesta…" />
-                  </div>
-                )}
-                {flow.kind === "watching" && (
-                  <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="font-semibold">
-                        {flow.resource
-                          ? `${SCAN_STATUS_LABELS[flow.resource.status] ?? flow.resource.status} — ${
-                              SCAN_PHASE_LABELS[flow.resource.phase] ?? flow.resource.phase
-                            }`
-                          : "Richiesta accettata, in attesa dello stato…"}
-                      </p>
-                      <StatusPill
-                        state={flow.resource?.status === "failed" ? "error" : "running"}
-                        label={
-                          flow.resource
-                            ? (SCAN_PHASE_LABELS[flow.resource.phase] ?? flow.resource.phase)
-                            : "in coda"
-                        }
-                      />
-                    </div>
-                    {flow.resource && (
-                      <>
-                        <ProgressTrack
-                          ratio={(phaseIndexOf(flow.resource.phase) + 1) / PHASE_ORDER.length}
-                          className="mt-4"
-                        />
-                        <PhaseChips
-                          phases={PHASE_ORDER.map((phase) => ({
-                            key: phase,
-                            label: SCAN_PHASE_LABELS[phase] ?? phase,
-                          }))}
-                          current={phaseIndexOf(flow.resource.phase)}
-                          className="mt-3"
-                        />
-                      </>
-                    )}
-                  </div>
+                  </p>
                 )}
                 {flow.kind === "message" && (
-                  <Alert
-                    variant={flow.level === "error" ? "danger" : "info"}
-                    role={flow.level === "error" ? "alert" : "status"}
-                    className="mt-1"
-                  >
+                  <Alert variant={flow.level === "error" ? "danger" : "info"}>
                     <p>{flow.text}</p>
-                    {flow.scanId && (
-                      <Button
-                        type="button"
-                        variant="quiet"
-                        size="sm"
-                        onClick={() => void startWatching(flow.scanId ?? "")}
-                        className="mt-2"
-                      >
-                        Aggiorna stato
-                      </Button>
-                    )}
                   </Alert>
                 )}
               </div>
             </form>
           </div>
         </section>
-
-        {flow.kind === "done" &&
-          (flow.resource.status === "completed" || flow.resource.status === "partial" ? (
-            <div aria-live="polite">
-              <ReportView resource={flow.resource} onReset={startOver} />
-            </div>
-          ) : (
-            <div aria-live="polite" className="no-print pb-12">
-              <Alert
-                variant="danger"
-                title={`Risultato: ${SCAN_STATUS_LABELS[flow.resource.status] ?? flow.resource.status}`}
-              >
-                <p>
-                  {flow.resource.status === "failed" && flow.resource.error
-                    ? flow.resource.error.message
-                    : "La scansione non ha prodotto un report consultabile."}
-                </p>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={startOver}
-                  className="mt-3"
-                >
-                  Nuova scansione
-                </Button>
-              </Alert>
-            </div>
-          ))}
-
-        <section id="servizio" className="no-print grid gap-4 pb-16 sm:grid-cols-3">
-          {[
-            ["Scansione passiva", "Nessuna interazione con il sito analizzato."],
-            ["Dati minimizzati", "Solo osservazioni pubbliche e redatte."],
-            ["Nessuna AI runtime", "Regole deterministiche e documentate."],
-          ].map(([title, text]) => (
-            <div key={title} className="rounded-xl border border-zinc-200 bg-white p-4">
-              <p className="text-sm font-semibold">{title}</p>
-              <p className="mt-1 text-sm leading-relaxed text-zinc-500">{text}</p>
-            </div>
-          ))}
-        </section>
       </main>
 
-      <footer className="no-print border-t border-zinc-200">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-5 text-xs text-zinc-500">
-          <p className="font-semibold text-zinc-700">{PRODUCT_NAME}</p>
-          <p>analisi tecnica dei requisiti web</p>
+      <footer className="nb-dark nb-footer">
+        <div className="nb-wrap">
+          <strong>{PRODUCT_NAME}</strong>
+          <p>Osservazioni tecniche. Spazio al giudizio umano.</p>
+          <p>{AUDIT_DISCLAIMER}</p>
+          <small>Font: Cabinet Grotesk e Satoshi — Indian Type Foundry / Fontshare.</small>
         </div>
       </footer>
+    </div>
+  );
+}
+
+/** Presentation only: accepted jobs are followed on their dedicated route. */
+function ScanConsole({ flow }: { flow: Flow }) {
+  return (
+    <div className="nb-console">
+      <div className="nb-console-bar">
+        <span aria-hidden="true">● ● ●</span>
+        <span>IL PERCORSO</span>
+      </div>
+      <div className="nb-console-body">
+        <span className="nb-badge">NESSUNA SCANSIONE IN CORSO</span>
+        <h2>Dalla richiesta alle osservazioni.</h2>
+        <p>Segui i passaggi e consulta il report in una pagina dedicata alla tua scansione.</p>
+        <ol className="nb-timeline">
+          {PHASE_ORDER.map((phase) => (
+            <li key={phase}>
+              <span aria-hidden="true">○</span>
+              <strong>{SCAN_PHASE_LABELS[phase] ?? phase}</strong>
+            </li>
+          ))}
+        </ol>
+        {flow.kind === "submitting" && <p>Invio della richiesta…</p>}
+      </div>
     </div>
   );
 }

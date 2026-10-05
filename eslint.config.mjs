@@ -11,6 +11,12 @@ export default defineConfig(
     "**/.turbo/**",
     "**/coverage/**",
     "**/next-env.d.ts",
+    // Superdesign session artifacts live in the repository-root .superdesign/ only:
+    // generated bundles, tooling scripts and dumps of project sources. They are not
+    // application code. The pattern is root-anchored (it contains a slash), so it
+    // matches nothing else — no source, test, config or similarly named directory is
+    // skipped, and ESLint keeps checking the whole real codebase.
+    ".superdesign/**",
   ]),
   tseslint.configs.recommended,
   {

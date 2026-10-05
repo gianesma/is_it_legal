@@ -7,34 +7,36 @@ import type {
 } from "react";
 
 /**
- * Shared primitive library — Modern Product art direction. Premium and compact: clean
- * near-white surfaces, pill-shaped chrome, soft elevation, indigo action color with
- * zinc neutrals, emerald/amber/red status colors that always travel with a text label.
- * These primitives are the single source used by the production homepage, the terminal
- * report and the development-only preview, so they cannot diverge. Motion is limited to
- * fades and one status pulse, disabled under prefers-reduced-motion. Interactive controls
- * keep a touch target of at least 44px and a visible focus ring. No remote assets: the
- * typeface comes from the app's self-hosted Inter.
+ * Shared primitive library — Neo-Brutalist art direction (docs/ui-art-direction.md),
+ * promoted from the approved preview. Flat near-white surfaces, 2px black borders,
+ * hard shadows with no blur, yellow/charcoal/sage palette, and buttons that move
+ * under the finger instead of fading.
+ *
+ * These primitives are the single styled component layer used by the production
+ * homepage and the terminal report, so they cannot diverge. Their class names
+ * (`nb-*`) come from the host application's global stylesheet
+ * (`apps/web/src/app/globals.css`), which is the one source of truth for the
+ * design system; the package deliberately ships no CSS of its own because it is
+ * built by tsc and cannot consume a stylesheet.
+ *
+ * Motion stays minimal — the press translation and the status pulse — and is
+ * disabled entirely under prefers-reduced-motion. Interactive controls keep a
+ * touch target of at least 44px and a visible focus ring. No remote assets.
  */
-
-const focusRing =
-  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600";
 
 /* ------------------------------------------------------------------ Button */
 
 const buttonVariants = {
-  primary:
-    "bg-indigo-600 text-white hover:bg-indigo-700 active:bg-indigo-700 disabled:bg-indigo-600 disabled:opacity-50",
-  secondary:
-    "bg-white text-zinc-700 border border-zinc-200 hover:border-zinc-400 disabled:opacity-50",
-  dark: "bg-zinc-900 text-white hover:bg-zinc-700 disabled:opacity-50",
-  quiet: "bg-transparent text-zinc-700 hover:bg-zinc-100 disabled:opacity-50",
+  primary: "nb-button nb-button-black",
+  secondary: "nb-button",
+  dark: "nb-button nb-button-black",
+  quiet: "nb-text-button",
 } as const;
 
 const buttonSizes = {
-  sm: "min-h-11 px-3 py-2 text-sm",
-  md: "min-h-11 px-4 py-2.5 text-sm",
-  lg: "min-h-12 px-6 py-3 text-base",
+  sm: "min-h-11 text-sm",
+  md: "min-h-11 text-sm",
+  lg: "min-h-12 text-base",
 } as const;
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -57,23 +59,18 @@ export function Button({
       type="button"
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className={`inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition-colors duration-150 disabled:cursor-not-allowed ${buttonVariants[variant]} ${buttonSizes[size]} ${focusRing} ${className}`}
+      className={`${buttonVariants[variant]} ${buttonSizes[size]} ${className}`}
       {...props}
     >
-      {loading && <Spinner className="h-4 w-4" />}
+      {loading && <Spinner />}
       {children}
     </button>
   );
 }
 
-function Spinner({ className = "" }: { className?: string }) {
+function Spinner() {
   return (
-    <svg
-      className={`animate-spin ${className}`}
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      focusable="false"
-    >
+    <svg className="nb-spinner" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       <circle
         cx="8"
         cy="8"
@@ -106,18 +103,16 @@ export interface FieldProps {
 
 export function Field({ id, label, hint, error, children }: FieldProps) {
   return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-sm font-medium text-zinc-700">
-        {label}
-      </label>
+    <div className="nb-field">
+      <label htmlFor={id}>{label}</label>
       {children}
       {hint && !error && (
-        <p id={`${id}-hint`} className="text-xs leading-relaxed text-zinc-500">
+        <p id={`${id}-hint`} className="nb-fine">
           {hint}
         </p>
       )}
       {error && (
-        <p id={`${id}-error`} className="text-xs font-medium text-red-600">
+        <p id={`${id}-error`} className="nb-field-error">
           {error}
         </p>
       )}
@@ -125,20 +120,13 @@ export function Field({ id, label, hint, error, children }: FieldProps) {
   );
 }
 
-const controlBase =
-  "w-full rounded-xl border border-zinc-300 bg-white px-4 py-3 text-base text-zinc-900 shadow-sm placeholder:text-zinc-400 transition-colors duration-150 disabled:cursor-not-allowed disabled:bg-zinc-50 disabled:opacity-70 aria-invalid:border-red-500";
-
 export interface TextInputProps extends InputHTMLAttributes<HTMLInputElement> {
   invalid?: boolean;
 }
 
 export function TextInput({ invalid = false, className = "", ...props }: TextInputProps) {
   return (
-    <input
-      aria-invalid={invalid || undefined}
-      className={`${controlBase} ${focusRing} ${className}`}
-      {...props}
-    />
+    <input aria-invalid={invalid || undefined} className={`nb-input ${className}`} {...props} />
   );
 }
 
@@ -148,40 +136,26 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
 
 export function Select({ invalid = false, className = "", children, ...props }: SelectProps) {
   return (
-    <div className="relative">
-      <select
-        aria-invalid={invalid || undefined}
-        className={`appearance-none pr-10 ${controlBase} ${focusRing} ${className}`}
-        {...props}
-      >
-        {children}
-      </select>
-      <svg
-        className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
-        viewBox="0 0 16 16"
-        aria-hidden="true"
-        focusable="false"
-      >
-        <path
-          d="M4 6l4 4 4-4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    </div>
+    <select aria-invalid={invalid || undefined} className={`nb-input ${className}`} {...props}>
+      {children}
+    </select>
   );
 }
 
 /* ------------------------------------------------------------------ Alert */
 
 const alertVariants = {
-  info: { box: "bg-blue-50", title: "text-blue-800", role: "status" },
-  warn: { box: "bg-amber-50", title: "text-amber-800", role: "status" },
-  danger: { box: "bg-red-50", title: "text-red-800", role: "alert" },
-  ok: { box: "bg-emerald-50", title: "text-emerald-800", role: "status" },
+  info: "nb-alert",
+  warn: "nb-alert nb-alert-warn",
+  danger: "nb-alert nb-alert-danger",
+  ok: "nb-alert nb-alert-ok",
+} as const;
+
+const alertRoles = {
+  info: "status",
+  warn: "status",
+  danger: "alert",
+  ok: "status",
 } as const;
 
 export interface AlertProps extends HTMLAttributes<HTMLDivElement> {
@@ -199,15 +173,14 @@ export function Alert({
   children,
   ...props
 }: AlertProps) {
-  const styles = alertVariants[variant];
   return (
     <div
-      role={role ?? styles.role}
-      className={`rounded-xl px-4 py-3 ${styles.box} ${className}`}
+      role={role ?? alertRoles[variant]}
+      className={`${alertVariants[variant]} ${className}`}
       {...props}
     >
-      {title && <p className={`text-sm font-semibold ${styles.title}`}>{title}</p>}
-      <div className="text-sm leading-relaxed text-zinc-700">{children}</div>
+      {title && <p className="nb-alert-title">{title}</p>}
+      <div>{children}</div>
     </div>
   );
 }
@@ -226,28 +199,12 @@ export function ExpandableDetail({
   className?: string;
 }) {
   return (
-    <details open={defaultOpen} className={`group ${className}`} data-expandable>
-      <summary
-        className={`flex min-h-11 cursor-pointer list-none items-center gap-2 py-2 text-sm font-medium text-zinc-700 hover:text-zinc-900 ${focusRing}`}
-      >
-        <svg
-          className="h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform duration-150 group-open:rotate-90"
-          viewBox="0 0 16 16"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <path
-            d="M6 4l4 4-4 4"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+    <details open={defaultOpen} className={`nb-expandable ${className}`} data-expandable>
+      <summary>
+        <span aria-hidden="true">↗</span>
         {summary}
       </summary>
-      <div data-expandable="content" className="pb-2 pl-5">
+      <div data-expandable="content" className="nb-expandable-body">
         {children}
       </div>
     </details>
@@ -256,16 +213,16 @@ export function ExpandableDetail({
 
 /* ------------------------------------------------------------------ PillHeader */
 
-export function BrandGlyph({ className = "h-4 w-4" }: { className?: string }) {
+/** Product mark: the black square with the bolt, as in the approved direction. */
+export function BrandGlyph({ className = "" }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" className={className} aria-hidden="true" focusable="false">
-      <path d="M2 3h12v10H2z" fill="none" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M5 8h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
+    <span aria-hidden="true" className={className}>
+      ϟ
+    </span>
   );
 }
 
-/** Compact pill header: brand on the left, quiet navigation, one action slot on the right. */
+/** Fixed top bar: brand on the left, quiet anchors in the middle, one action slot. */
 export function PillHeader({
   brand,
   nav,
@@ -278,21 +235,14 @@ export function PillHeader({
   className?: string;
 }) {
   return (
-    <header
-      className={`mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 pt-4 ${className}`}
-    >
-      <div className="flex min-w-0 items-center gap-2 rounded-full border border-zinc-200 bg-white px-3 py-1.5 shadow-sm">
-        {brand}
-      </div>
+    <header className={`nb-header ${className}`}>
+      <span className="nb-brand">{brand}</span>
       {nav && (
-        <nav
-          aria-label="Navigazione principale"
-          className="hidden items-center gap-5 text-sm text-zinc-600 sm:flex"
-        >
+        <nav aria-label="Navigazione principale" className="nb-tabs">
           {nav}
         </nav>
       )}
-      {action && <div className="shrink-0">{action}</div>}
+      {action && <span className="nb-header-cta">{action}</span>}
     </header>
   );
 }
@@ -301,12 +251,12 @@ export function PillHeader({
 
 export type PillState = "running" | "done" | "error" | "neutral" | "partial";
 
-const pillState: Record<PillState, { dot: string; text: string }> = {
-  running: { dot: "bg-indigo-600 animate-pulse", text: "text-indigo-700" },
-  done: { dot: "bg-emerald-500", text: "text-emerald-700" },
-  partial: { dot: "bg-amber-500", text: "text-amber-700" },
-  error: { dot: "bg-red-500", text: "text-red-700" },
-  neutral: { dot: "bg-zinc-400", text: "text-zinc-600" },
+const pillState: Record<PillState, string> = {
+  running: "nb-status nb-status-running",
+  done: "nb-status nb-status-done",
+  partial: "nb-status nb-status-partial",
+  error: "nb-status nb-status-error",
+  neutral: "nb-status nb-status-neutral",
 };
 
 /** State pill: dot + label together, never color as the only signal. */
@@ -319,12 +269,9 @@ export function StatusPill({
   label: string;
   className?: string;
 }) {
-  const styles = pillState[state];
   return (
-    <span
-      className={`inline-flex items-center gap-2 rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium ${styles.text} ${className}`}
-    >
-      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${styles.dot}`} />
+    <span className={`${pillState[state]} ${className}`}>
+      <span aria-hidden="true" className="nb-status-dot" />
       {label}
     </span>
   );
@@ -336,14 +283,8 @@ export function StatusPill({
 export function ProgressTrack({ ratio, className = "" }: { ratio: number; className?: string }) {
   const clamped = Math.min(100, Math.max(0, Math.round(ratio * 100)));
   return (
-    <div
-      aria-hidden="true"
-      className={`h-1.5 overflow-hidden rounded-full bg-zinc-100 ${className}`}
-    >
-      <span
-        className="block h-full rounded-full bg-indigo-600 transition-[width] duration-500"
-        style={{ width: `${clamped}%` }}
-      />
+    <div aria-hidden="true" className={`nb-progress ${className}`}>
+      <span style={{ inlineSize: `${clamped}%` }} />
     </div>
   );
 }
@@ -360,17 +301,12 @@ export function PhaseChips({
   className?: string;
 }) {
   return (
-    <ol className={`flex flex-wrap gap-2 ${className}`}>
+    <ol className={`nb-chips ${className}`}>
       {phases.map((phase, index) => (
         <li
           key={phase.key}
-          className={`rounded-full px-3 py-1 text-xs ${
-            index === current
-              ? "bg-indigo-600 font-medium text-white"
-              : index < current
-                ? "bg-emerald-50 text-emerald-700"
-                : "bg-zinc-100 text-zinc-400"
-          }`}
+          aria-current={index === current ? "step" : undefined}
+          data-state={index === current ? "current" : index < current ? "done" : "pending"}
         >
           {phase.label}
         </li>
@@ -401,22 +337,18 @@ export function FilterPills({
   className?: string;
 }) {
   return (
-    <div role="group" aria-label={label} className={`flex flex-wrap gap-2 ${className}`}>
-      {options.map((option) => {
-        const active = option.key === selected;
-        return (
-          <button
-            key={option.key}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onSelect(option.key)}
-            className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 text-sm transition-colors ${active ? "bg-zinc-900 font-medium text-white" : "border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400"} ${focusRing}`}
-          >
-            {option.label}
-            <span className="text-xs tabular-nums text-zinc-400">{option.count}</span>
-          </button>
-        );
-      })}
+    <div role="group" aria-label={label} className={`nb-filters ${className}`}>
+      {options.map((option) => (
+        <button
+          key={option.key}
+          type="button"
+          aria-pressed={option.key === selected}
+          onClick={() => onSelect(option.key)}
+          className="nb-button"
+        >
+          {option.label} <span className="nb-count">({option.count})</span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -433,11 +365,9 @@ export function KpiBlock({
   className?: string;
 }) {
   return (
-    <div className={`rounded-lg bg-white/5 px-3 py-2 ${className}`}>
-      <p className="text-[10px] leading-tight uppercase tracking-wide break-words text-zinc-400">
-        {label}
-      </p>
-      <p className="mt-0.5 text-lg font-bold tabular-nums">{value}</p>
+    <div className={className}>
+      <strong>{value}</strong>
+      <span>{label}</span>
     </div>
   );
 }
@@ -446,28 +376,13 @@ export function KpiBlock({
 
 export type AuditEdge = "danger" | "warn" | "info" | "ok" | "neutral";
 
-const edgeColor: Record<AuditEdge, string> = {
-  danger: "bg-red-500",
-  warn: "bg-amber-500",
-  info: "bg-blue-500",
-  ok: "bg-emerald-500",
-  neutral: "bg-zinc-300",
-};
-
-const edgeText: Record<AuditEdge, string> = {
-  danger: "text-red-600",
-  warn: "text-amber-600",
-  info: "text-blue-600",
-  ok: "text-emerald-600",
-  neutral: "text-zinc-500",
-};
-
-/** Compact audit row: a colored left edge, progressive detail, label always next to color. */
+/** Audit row: a jurisdictional outcome, progressively expandable, label always with the color. */
 export function AuditDisclosure({
   edge,
   title,
   meta,
   outcome,
+  outcomeKey,
   children,
   className = "",
 }: {
@@ -475,46 +390,31 @@ export function AuditDisclosure({
   title: ReactNode;
   meta?: ReactNode;
   outcome: string;
+  /** Machine-readable classification: lets the exclusive presentation counts be asserted on the DOM. */
+  outcomeKey?: string;
   children?: ReactNode;
   className?: string;
 }) {
   return (
-    <div
-      className={`relative overflow-hidden rounded-xl border border-zinc-200 bg-white ${className}`}
+    <details
+      className={`nb-audit ${className}`}
+      data-edge={edge}
+      data-outcome={outcomeKey}
+      data-expandable
     >
-      <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1 ${edgeColor[edge]}`} />
-      <details className="group" data-expandable>
-        <summary
-          className={`flex min-h-11 cursor-pointer list-none items-center gap-3 py-3 pl-5 pr-4 ${focusRing}`}
-        >
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-semibold break-words text-zinc-900">{title}</span>
-            {meta && <span className="block text-xs break-words text-zinc-400">{meta}</span>}
-          </span>
-          <span className={`shrink-0 text-xs font-semibold ${edgeText[edge]}`}>{outcome}</span>
-          <svg
-            className="h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform duration-150 group-open:rotate-90"
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path
-              d="M6 4l4 4-4 4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </summary>
-        <div
-          data-expandable="content"
-          className="space-y-2 pb-4 pl-5 pr-4 text-sm leading-relaxed text-zinc-600"
-        >
-          {children}
-        </div>
-      </details>
-    </div>
+      <summary>
+        <span aria-hidden="true" className="nb-audit-mark">
+          ↗
+        </span>
+        <span className="nb-audit-head">
+          <strong>{title}</strong>
+          {meta && <small>{meta}</small>}
+        </span>
+        <span className="nb-audit-outcome">{outcome}</span>
+      </summary>
+      <div data-expandable="content" className="nb-audit-body">
+        {children}
+      </div>
+    </details>
   );
 }

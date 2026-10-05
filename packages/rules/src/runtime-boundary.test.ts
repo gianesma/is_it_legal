@@ -236,8 +236,12 @@ describe("runtime and publication boundaries", () => {
       const manifest: { dependencies?: Record<string, string> } = JSON.parse(
         readFileSync(new URL(`${folder}/package.json`, root), "utf8"),
       );
-      for (const name of Object.keys(manifest.dependencies ?? {}))
-        expect(allowed.has(name), `Unreviewed runtime dependency: ${name}`).toBe(true);
+      for (const name of Object.keys(manifest.dependencies ?? {})) {
+        // Local report PDF only: font/image/line-breaking codecs, no model/provider or network.
+        // Keep it excluded from the scanner, worker and rule engine (docs/scan-report-flow.md).
+        const webPdf = folder === "apps/web" && name === "pdfkit";
+        expect(allowed.has(name) || webPdf, `Unreviewed runtime dependency: ${name}`).toBe(true);
+      }
     }
   });
   it("locks the initial published meaning, including shared contracts and applicability", () => {

@@ -21,6 +21,7 @@ import {
   serializeReportPayload,
 } from "./report-view";
 import type { PresentationOutcome, ReportFilter, RuleCardVM } from "./report-view";
+import { CorrectionPrompt } from "./correction-prompt";
 import { SCAN_STATUS_LABELS } from "./summary";
 
 const outcomeEdge: Record<PresentationOutcome, AuditEdge> = {
@@ -43,41 +44,40 @@ function formatDate(value: string | null): string {
 function AuditDetail({ card }: { card: RuleCardVM }) {
   return (
     <>
-      {card.explanation && <p className="font-medium text-zinc-800">{card.explanation}</p>}
+      {card.explanation && <p className="nb-audit-explanation">{card.explanation}</p>}
       <p>{card.rationale}</p>
       {card.originalOutcomeLabel && (
-        <p className="text-xs text-zinc-500">
-          esito tecnico originale del catalogo: {card.originalOutcomeLabel}
-        </p>
+        <p className="nb-fine">esito tecnico originale del catalogo: {card.originalOutcomeLabel}</p>
       )}
       {card.applicability && (
-        <p className="text-xs text-zinc-500">
+        <p className="nb-fine">
           applicabilità: {card.applicability.status} · {card.applicability.reason}
         </p>
       )}
-      {card.note && <p className="text-xs text-zinc-500">{card.note}</p>}
+      {card.note && <p className="nb-fine">{card.note}</p>}
       {card.suggestions.length > 0 && (
-        <ol className="list-decimal space-y-1 pl-5">
-          {card.suggestions.map((suggestion) => (
-            <li key={suggestion}>{suggestion}</li>
-          ))}
-        </ol>
+        <>
+          <h3>Suggerimenti</h3>
+          <ol className="nb-suggestions">
+            {card.suggestions.map((suggestion) => (
+              <li key={suggestion}>{suggestion}</li>
+            ))}
+          </ol>
+        </>
       )}
       {card.sources.length > 0 && (
-        <ul className="flex flex-wrap gap-x-4 gap-y-1 pt-2">
-          {card.sources.map((source) => (
-            <li key={source.url} className="text-xs">
-              <a
-                href={source.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-indigo-600 underline decoration-indigo-600/40 underline-offset-2 hover:text-indigo-700"
-              >
-                {source.label}
-              </a>
-            </li>
-          ))}
-        </ul>
+        <>
+          <h3>Fonti</h3>
+          <ul>
+            {card.sources.map((source) => (
+              <li key={source.url}>
+                <a href={source.url} target="_blank" rel="noopener noreferrer">
+                  {source.label} ↗
+                </a>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </>
   );
@@ -85,7 +85,7 @@ function AuditDetail({ card }: { card: RuleCardVM }) {
 
 function SectionHeading({ id, title }: { id: string; title: string }) {
   return (
-    <h3 id={id} className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">
+    <h3 id={id} className="nb-eyebrow">
       {title}
     </h3>
   );
@@ -97,12 +97,14 @@ export interface ReportViewProps {
 }
 
 /**
- * Terminal report presentation, Modern Product art direction: a compact sticky summary bar,
- * the partial-collection notice before every positive reading, one authoritative dark KPI
- * panel, pill filters and audit rows with progressive detail. No card-in-card stacking, no
- * badge grids, no terminal metaphor.
+ * Terminal report presentation, Neo-Brutalist direction: the hostname and the three actions
+ * stay reachable at the top, the partial-collection notice prevails over every positive
+ * reading below, one authoritative KPI panel carries the exclusive counts, and the audit
+ * rows open progressively. Every number comes from the same exclusive derivation.
  */
 export function ReportView({ resource, onReset }: ReportViewProps) {
+  const [downloadState, setDownloadState] = useState("");
+  const [downloading, setDownloading] = useState(false);
   const [filter, setFilter] = useState<ReportFilter>("all");
   const model = useMemo(() => buildReportViewModel(resource), [resource]);
   if (!model) return null;
@@ -125,116 +127,219 @@ export function ReportView({ resource, onReset }: ReportViewProps) {
     URL.revokeObjectURL(url);
   }
 
+  async function downloadPdf() {
+    if (downloading) return;
+    setDownloading(true);
+    setDownloadState("Preparazione del PDF…");
+    try {
+      const response = await fetch(`/api/v1/scans/${encodeURIComponent(resource.id)}/report.pdf`, {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok || response.headers.get("content-type") !== "application/pdf") {
+        setDownloadState(
+          response.status === 404 ? "Report non disponibile." : "Download non riuscito. Riprova.",
+        );
+        return;
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = reportDownloadFilename(resource.id).replace(/\.json$/, ".pdf");
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setDownloadState("Download del PDF avviato.");
+    } catch {
+      setDownloadState("Download non riuscito. Riprova.");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
-    <div className="mt-10 space-y-6">
-      {/* Sticky summary bar: hostname and the three actions, always reachable. */}
-      <div className="no-print sticky top-2 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white/95 px-4 py-3 shadow-sm">
-        <p className="min-w-0 break-all text-sm font-semibold">
-          {model.hostname ?? "Destinazione non disponibile"}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" size="sm" onClick={() => window.print()}>
-            Stampa
-          </Button>
-          <Button type="button" variant="secondary" size="sm" onClick={download}>
-            Scarica report (JSON)
-          </Button>
-          <Button type="button" variant="dark" size="sm" onClick={onReset}>
-            Nuova scansione
-          </Button>
+    <div className="nb-report">
+      {/* Toolbar: hostname and the three actions, always reachable and never printed. */}
+      <section className="nb-yellow nb-section">
+        <div className="nb-wrap">
+          <div className="nb-report-top">
+            <div>
+              <span className="nb-eyebrow">REPORT TECNICO</span>
+              <h1>{model.hostname ?? "Destinazione non disponibile"}</h1>
+              <p>
+                {formatDate(model.finishedAt)} · {SCAN_STATUS_LABELS[model.status] ?? model.status}{" "}
+                ·{" "}
+                {model.catalogVersion
+                  ? `catalogo ${model.catalogVersion}`
+                  : "catalogo non indicato"}{" "}
+                · {OVERALL_LEVEL_LABELS[model.overall.level]}
+              </p>
+            </div>
+          </div>
         </div>
-      </div>
+      </section>
 
       {/* Partial collection prevails over every positive reading below. */}
       {model.coverage.partialEvidence && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
-          <p className="text-sm font-semibold text-amber-800">Raccolta parziale</p>
-          <p className="mt-0.5 text-sm leading-relaxed text-zinc-700">
-            La raccolta delle osservazioni non è completa: gli esiti qui sotto non rappresentano una
-            copertura totale del sito.
-          </p>
-          {model.coverage.warnings.length > 0 && (
-            <ul className="mt-2 list-disc pl-5 text-sm leading-relaxed text-zinc-700">
-              {model.coverage.warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
-              ))}
-            </ul>
-          )}
-        </div>
+        <section className="nb-wrap nb-section">
+          <aside className="nb-card nb-coverage">
+            <span className="nb-badge">! RACCOLTA PARZIALE</span>
+            <p>
+              La raccolta delle osservazioni non è completa. I risultati si limitano all’ambito
+              osservato.
+            </p>
+            {model.coverage.warnings.length > 0 && (
+              <ul>
+                {model.coverage.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            )}
+          </aside>
+        </section>
       )}
 
       {/* Authoritative KPI panel: one dominant summary, never a verdict. */}
-      <section
-        aria-labelledby="report-title"
-        data-print-surface="summary"
-        className="rounded-2xl bg-zinc-900 p-6 text-white sm:p-8"
-      >
-        <h2 id="report-title" className="break-all text-2xl font-bold tracking-tight sm:text-3xl">
-          {model.hostname ?? "Destinazione non disponibile"}
-        </h2>
-        <p className="mt-2 text-xs font-medium uppercase tracking-wide text-zinc-400">
-          {[
-            formatDate(model.finishedAt),
-            SCAN_STATUS_LABELS[model.status] ?? model.status,
-            model.catalogVersion ? `catalogo ${model.catalogVersion}` : null,
-            OVERALL_LEVEL_LABELS[model.overall.level],
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-        <p className="mt-3 max-w-2xl text-xl font-semibold leading-snug sm:text-2xl">
-          {model.overall.message}
-        </p>
-        {(model.maxRisk || model.requiresHumanReview) && (
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-zinc-400">
-            {model.maxRisk && <p>rischio tecnico massimo osservato: {model.maxRisk}</p>}
-            {model.requiresHumanReview && <p>verifica umana necessaria</p>}
-          </div>
-        )}
-        <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-          {OUTCOME_PRIORITY.map((key) => (
-            <KpiBlock
-              key={key}
-              label={FILTER_LABELS[key]}
-              value={String(model.presentationCounts[key])}
-            />
-          ))}
-        </dl>
+      <section aria-labelledby="report-title" className="nb-dark nb-section">
+        <div className="nb-wrap">
+          <span className="nb-eyebrow">IL QUADRO OSSERVATO</span>
+          <h2 id="report-title">Sintesi prudente</h2>
+          <p className="nb-lead">{model.overall.message}</p>
+          <nav className="nb-summary-links" aria-label="Vai agli aspetti osservati">
+            <a href="#attention-title">
+              Aspetti che richiedono attenzione: {model.attention.length}
+            </a>
+            <a href="#positive-title">
+              Aspetti tecnici positivi osservati: {model.presentationCounts.no_concern_observed}
+            </a>
+          </nav>
+          <p className="nb-fine">
+            {model.orderedCards.length} controlli totali. Assenze statiche e non applicabili restano
+            categorie separate.
+          </p>
+        </div>
       </section>
 
-      <div className="no-print">
-        <FilterPills
-          label="Filtra i controlli"
-          options={segments}
-          selected={filter}
-          onSelect={(key) => setFilter(key as ReportFilter)}
-        />
-      </div>
+      <section
+        className="nb-wrap nb-section nb-report-highlights"
+        aria-label="Sintesi dei controlli"
+      >
+        {[
+          {
+            id: "attention-title",
+            title: "Aspetti che richiedono attenzione",
+            cards: model.attention,
+            empty: "Nessun controllo richiede attenzione nella raccolta effettuata.",
+          },
+          {
+            id: "positive-title",
+            title: "Aspetti tecnici positivi osservati",
+            cards: filterCards(model.orderedCards, "no_concern_observed"),
+            empty: "Nessun esito tecnico positivo osservato nella raccolta effettuata.",
+          },
+        ].map((section) => (
+          <section key={section.id} aria-labelledby={section.id}>
+            <SectionHeading id={section.id} title={section.title} />
+            {section.cards.length ? (
+              <ul className="nb-audit-list">
+                {section.cards.slice(0, 1).map((card) => (
+                  <li key={card.evaluationId}>
+                    <AuditDisclosure
+                      edge={outcomeEdge[card.presentationOutcome]}
+                      title={card.title}
+                      meta={cardMeta(card)}
+                      outcome={card.outcomeLabel}
+                      outcomeKey={card.presentationOutcome}
+                    >
+                      <AuditDetail card={card} />
+                    </AuditDisclosure>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>{section.empty}</p>
+            )}
+            {section.cards.length > 1 && (
+              <details className="nb-more-aspects">
+                <summary>Altri {section.cards.length - 1} aspetti in questa categoria</summary>
+                <ul className="nb-audit-list">
+                  {section.cards.slice(1).map((card) => (
+                    <li key={card.evaluationId}>
+                      <AuditDisclosure
+                        edge={outcomeEdge[card.presentationOutcome]}
+                        title={card.title}
+                        meta={cardMeta(card)}
+                        outcome={card.outcomeLabel}
+                        outcomeKey={card.presentationOutcome}
+                      >
+                        <AuditDetail card={card} />
+                      </AuditDisclosure>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </section>
+        ))}
+      </section>
 
-      <div className="min-w-0 space-y-10">
-        <section aria-labelledby="attention-title">
-          <SectionHeading id="attention-title" title="Cosa richiede attenzione" />
-          {model.attention.length > 0 ? (
-            <ul className="mt-3 space-y-2">
-              {model.attention.map((card) => (
-                <li key={card.evaluationId}>
-                  <AuditDisclosure
-                    edge={outcomeEdge[card.presentationOutcome]}
-                    title={card.title}
-                    meta={cardMeta(card)}
-                    outcome={card.outcomeLabel}
-                  >
-                    <AuditDetail card={card} />
-                  </AuditDisclosure>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-2 text-sm text-zinc-500">
-              Nessun controllo richiede attenzione nella raccolta effettuata.
-            </p>
-          )}
-        </section>
+      <section className="nb-dark nb-section" aria-label="Conteggi del report">
+        <div className="nb-wrap">
+          <div className="nb-kpis">
+            {OUTCOME_PRIORITY.map((key) => (
+              <KpiBlock
+                key={key}
+                className="nb-kpi"
+                label={FILTER_LABELS[key]}
+                value={String(model.presentationCounts[key])}
+              />
+            ))}
+          </div>
+          <p>{model.orderedCards.length} controlli · ogni esito compare in una sola categoria.</p>
+          <div className="nb-button-row">
+            <span className="nb-badge">
+              ! Rischio tecnico massimo: {model.maxRisk ?? "Non determinato"}
+            </span>
+            <span className="nb-badge">
+              ↗ Verifica umana:{" "}
+              {model.requiresHumanReview ? "necessaria" : "non richiesta dai controlli"}
+            </span>
+          </div>
+        </div>
+      </section>
+      <section className="nb-wrap nb-section" aria-label="Esporta il report">
+        <div className="nb-button-row">
+          <Button
+            type="button"
+            variant="dark"
+            disabled={downloading}
+            onClick={() => void downloadPdf()}
+          >
+            Scarica report (PDF)
+          </Button>
+          <Button type="button" variant="secondary" onClick={download}>
+            Scarica dati (JSON)
+          </Button>
+          <Button type="button" variant="dark" onClick={onReset}>
+            Nuova scansione
+          </Button>
+        </div>
+        <p role="status" aria-live="polite">
+          {downloadState}
+        </p>
+      </section>
+
+      <section className="nb-wrap nb-section">
+        <h2>Report completo</h2>
+        <div>
+          <FilterPills
+            label="Filtra i controlli"
+            options={segments}
+            selected={filter}
+            onSelect={(key) => setFilter(key as ReportFilter)}
+          />
+        </div>
+        <p aria-live="polite">{visible.length} controlli visualizzati</p>
 
         {visible.length > 0 ? (
           model.themes.map((theme) => {
@@ -243,7 +348,7 @@ export function ReportView({ resource, onReset }: ReportViewProps) {
             return (
               <section key={theme.key} aria-labelledby={`theme-${theme.key}`}>
                 <SectionHeading id={`theme-${theme.key}`} title={theme.label} />
-                <ul className="mt-3 space-y-2">
+                <ul className="nb-audit-list">
                   {themeCards.map((card) => (
                     <li key={card.evaluationId}>
                       <AuditDisclosure
@@ -251,6 +356,7 @@ export function ReportView({ resource, onReset }: ReportViewProps) {
                         title={card.title}
                         meta={cardMeta(card)}
                         outcome={card.outcomeLabel}
+                        outcomeKey={card.presentationOutcome}
                       >
                         <AuditDetail card={card} />
                       </AuditDisclosure>
@@ -261,57 +367,65 @@ export function ReportView({ resource, onReset }: ReportViewProps) {
             );
           })
         ) : (
-          <p className="text-sm text-zinc-500">
+          <p>
             Nessun controllo in questa categoria.
             {filter === "all" ? "" : ` Filtro attivo: ${FILTER_LABELS[filter]}.`}
           </p>
         )}
+      </section>
 
-        {model.suggestions.length > 0 && (
-          <section aria-labelledby="suggestions-title">
-            <SectionHeading id="suggestions-title" title="Suggerimenti" />
-            <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-zinc-600">
-              {model.suggestions.map((suggestion) => (
-                <li key={suggestion}>{suggestion}</li>
-              ))}
-            </ol>
-          </section>
-        )}
+      <section className="nb-sage nb-section">
+        <div className="nb-wrap nb-two">
+          <div>
+            <span className="nb-eyebrow">PASSI SUCCESSIVI</span>
+            <h2 id="suggestions-title">Una traccia per approfondire.</h2>
+            {model.suggestions.length > 0 ? (
+              <ol className="nb-suggestions" aria-labelledby="suggestions-title">
+                {model.suggestions.map((suggestion) => (
+                  <li key={suggestion}>{suggestion}</li>
+                ))}
+              </ol>
+            ) : (
+              <p>Nessun suggerimento aggiuntivo per la raccolta effettuata.</p>
+            )}
+          </div>
+          <div className="nb-card">
+            <span className="nb-badge" id="limitations-title">
+              ! LIMITAZIONI
+            </span>
+            <h2>Il perimetro conta.</h2>
+            {model.limitations.length > 0 ? (
+              <>
+                {model.limitations.map((limitation) => (
+                  <ExpandableDetail
+                    key={limitation.key}
+                    summary={<span>{limitation.text.split(":")[0]}:</span>}
+                  >
+                    <p>{limitation.text}</p>
+                  </ExpandableDetail>
+                ))}
+              </>
+            ) : (
+              <p>Nessuna limitazione registrata per questa raccolta.</p>
+            )}
+            {model.unknownLimitations.length > 0 && (
+              <ExpandableDetail
+                summary={<span>limitazioni tecniche non riconosciute (testo originale)</span>}
+              >
+                <ul>
+                  {model.unknownLimitations.map((limitation) => (
+                    <li key={limitation}>{limitation}</li>
+                  ))}
+                </ul>
+              </ExpandableDetail>
+            )}
+          </div>
+        </div>
+      </section>
 
-        {model.limitations.length > 0 && (
-          <section aria-labelledby="limitations-title">
-            <SectionHeading id="limitations-title" title="Limitazioni della raccolta" />
-            <div className="mt-3 space-y-1 border-t border-zinc-200">
-              {model.limitations.map((limitation) => (
-                <ExpandableDetail
-                  key={limitation.key}
-                  summary={<span className="text-sm">{limitation.text.split(":")[0]}:</span>}
-                >
-                  <p className="text-sm text-zinc-500">{limitation.text}</p>
-                </ExpandableDetail>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {model.unknownLimitations.length > 0 && (
-          <ExpandableDetail
-            summary={
-              <span className="text-xs">
-                limitazioni tecniche non riconosciute (testo originale)
-              </span>
-            }
-          >
-            <ul className="list-disc space-y-1.5 text-sm text-zinc-500">
-              {model.unknownLimitations.map((limitation) => (
-                <li key={limitation}>{limitation}</li>
-              ))}
-            </ul>
-          </ExpandableDetail>
-        )}
-
-        <ExpandableDetail summary={<span className="text-xs">dettagli tecnici</span>}>
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
+      <section className="nb-wrap nb-section">
+        <ExpandableDetail summary={<span>Dettagli tecnici e provenienza</span>}>
+          <dl>
             {[
               ["Motore", model.technical.engineVersion],
               ["Registro giurisdizioni", model.technical.jurisdictionRegistryVersion],
@@ -323,17 +437,15 @@ export function ReportView({ resource, onReset }: ReportViewProps) {
               ["Regole indeterminate", String(model.technical.undeterminedRules)],
             ].map(([label, value]) => (
               <div key={label}>
-                <dt className="text-[10px] uppercase tracking-[0.14em] text-zinc-400">{label}</dt>
-                <dd className="text-zinc-600">{value}</dd>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
               </div>
             ))}
           </dl>
         </ExpandableDetail>
-
-        <p className="border-t border-zinc-200 pt-4 text-center text-xs leading-relaxed text-zinc-400">
-          {model.disclaimer}
-        </p>
-      </div>
+        <p className="nb-fine">{model.disclaimer}</p>
+      </section>
+      <CorrectionPrompt resource={resource} />
     </div>
   );
 }

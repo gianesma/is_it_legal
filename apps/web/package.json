@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "test": "vitest run",
+    "test:browser": "playwright test",
     "test:smoke": "vitest run --config vitest.smoke.config.ts",
     "typecheck": "next typegen && tsc --noEmit"
   },
@@ -17,15 +18,19 @@
     "@site-compliance/shared": "workspace:*",
     "@site-compliance/ui": "workspace:*",
     "next": "16.3.5",
+    "pdfkit": "0.17.2",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.58.2",
     "@tailwindcss/postcss": "4.3.3",
-    "tailwindcss": "4.3.3",
-    "postcss": "8.5.28",
+    "@types/pdfkit": "0.17.3",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "jsdom": "26.1.0",
+    "postcss": "8.5.28",
+    "tailwindcss": "4.3.3",
     "vitest": "4.1.11"
   }
 }
