@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { accountIdSchema } from "./account.js";
 import { scanJobSchema, scanReportSchema, scanRequestSchema } from "./domain.js";
 import { htmlCollectionEvidenceSchema, htmlEvidenceSchema } from "./html.js";
 
@@ -210,6 +211,8 @@ export const managedScanJobSchema = scanJobSchema
     attempt: z.number().int().nonnegative(),
     idempotencyKey: idempotencyKeySchema.optional(),
     clientScopeHash: clientScopeHashSchema.optional(),
+    /** Set once by a successful claim and never changed: reports keep the job schema as it was. */
+    accountId: accountIdSchema.optional(),
     report: scanReportSchema.optional(),
     error: publicScanErrorSchema.optional(),
   })

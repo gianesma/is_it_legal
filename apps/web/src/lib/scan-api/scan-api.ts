@@ -121,6 +121,16 @@ function parseCookieToken(headers: Headers): string | undefined {
   return undefined;
 }
 
+/**
+ * The anonymous principal's proof, as the claim route consumes it: the scoped cookie, hashed, or
+ * nothing when the request carries no usable cookie. A malformed or absent value is
+ * indistinguishable from no cookie at all, and the token itself never leaves this module.
+ */
+export function clientScopeHashFromHeaders(headers: Headers): string | undefined {
+  const token = parseCookieToken(headers);
+  return token === undefined ? undefined : clientScopeHash(token);
+}
+
 /** Bounded raw body read. Never buffers more than the configured limit. */
 async function readBodyLimited(
   request: ScanApiRequest,

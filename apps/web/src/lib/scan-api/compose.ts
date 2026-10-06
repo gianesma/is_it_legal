@@ -1,12 +1,32 @@
 import { randomUUID } from "node:crypto";
 import { parsePostgresEnv, parseWebEnv } from "@site-compliance/shared";
+import type { AccountResolution, ScanClaimOutcome } from "@site-compliance/shared";
 import { parseScanQuotaConfig } from "@site-compliance/database";
 import type { ScanQuotaConfig, ScanRepository } from "@site-compliance/database";
+// Type only: the pool type travels from the package that owns it, and no pg code is imported here.
+import type { PostgresPool } from "@site-compliance/database/postgres";
+import type { ApplicationResult } from "@site-compliance/scanner-core/application";
 import type { ScanApiApplication, ScanApiGate } from "./scan-api";
+
+/**
+ * The account surface a verified identity is linked through. Both operations are the existing
+ * provider-neutral application ones: an identity that arrives here has already been verified by
+ * the authentication layer, and no HTTP route can reach these methods directly.
+ */
+export interface ScanApiAccountSurface {
+  resolveAccount(identity: unknown): Promise<ApplicationResult<AccountResolution>>;
+  claimAnonymousScan(input: unknown): Promise<ApplicationResult<ScanClaimOutcome>>;
+}
 
 /** A fully initialized shared entry: one pool and one repository per web process. */
 export interface ScanApiPoolEntry {
   application: ScanApiApplication;
+  /**
+   * The single shared pool of the process. The authentication composition hands it to its own
+   * adapter and never opens a second one, so a request can never create a connection of its own.
+   */
+  pool: PostgresPool;
+  accounts: ScanApiAccountSurface;
   /** Read-only readiness probe on the shared pool; never creates or applies anything. */
   checkReadiness(): Promise<boolean>;
   dispose(): Promise<void>;
@@ -63,6 +83,17 @@ export function createSharedScanApiComposition(deps: SharedScanApiDependencies) 
         return (await loadEntry()).application;
       } catch {
         // Failure is reported as 503 by the handlers, never as an exception or a cause.
+        return null;
+      }
+    },
+    /**
+     * The whole entry, for a composition that needs the shared pool and the account surface
+     * (the authentication layer does). Never used per request to create a second pool.
+     */
+    async loadEntry(): Promise<ScanApiPoolEntry | null> {
+      try {
+        return await loadEntry();
+      } catch {
         return null;
       }
     },
@@ -136,6 +167,11 @@ export function createRealScanApiEntry(env: () => unknown): () => Promise<ScanAp
         application: {
           submit: (input) => application.submit(input),
           read: (id, clientScopeHash) => application.read(id, clientScopeHash),
+        },
+        pool,
+        accounts: {
+          resolveAccount: (identity) => application.resolveAccount(identity),
+          claimAnonymousScan: (input) => application.claimAnonymousScan(input),
         },
         checkReadiness: async () => {
           // Read-only: SELECT 1 and the schema_migrations comparison, nothing applied.

@@ -243,7 +243,7 @@ describe("PostgreSQL retention sweep", () => {
     await runScanRetention(admin, { ...base, dryRun: true });
     const after = await admin.query("SELECT count(*)::int AS n FROM schema_migrations");
     expect(after.rows[0]?.n).toBe(before.rows[0]?.n);
-    expect(after.rows[0]?.n).toBe(9);
+    expect(after.rows[0]?.n).toBe(11);
   });
   it("leaves reads as not-found after the hard delete, including idempotent lookups", async () => {
     await completeOld("gone-with-key", 25, "completed", "retention-key");

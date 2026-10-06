@@ -38,7 +38,14 @@ export function createPostgresTestSandbox(input: unknown) {
     },
     async clear() {
       await verify();
+      // Authentication first: its rows reference auth_users and nothing else does.
+      await pool.query(`DROP TABLE IF EXISTS ${schema}.auth_sessions`);
+      await pool.query(`DROP TABLE IF EXISTS ${schema}.auth_accounts`);
+      await pool.query(`DROP TABLE IF EXISTS ${schema}.auth_verifications`);
+      await pool.query(`DROP TABLE IF EXISTS ${schema}.auth_users`);
       await pool.query(`DROP TABLE IF EXISTS ${schema}.scan_jobs`);
+      await pool.query(`DROP TABLE IF EXISTS ${schema}.account_identities`);
+      await pool.query(`DROP TABLE IF EXISTS ${schema}.accounts`);
       await pool.query(`DROP FUNCTION IF EXISTS ${schema}.enforce_scan_job_transition()`);
       await pool.query(`DROP TABLE IF EXISTS ${schema}.scan_quota_counters`);
       await pool.query(`DROP TABLE IF EXISTS ${schema}.scan_origin_leases`);

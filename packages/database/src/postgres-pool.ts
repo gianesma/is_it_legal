@@ -4,6 +4,12 @@ import { parsePostgresEnv } from "@site-compliance/shared";
 import { RepositoryUnavailableError } from "./errors.js";
 import { mapPostgresRepositoryError } from "./postgres-errors.js";
 
+/**
+ * The shared pool, named here so a consumer can hold or pass one without depending on pg
+ * directly. Owning one is the composition's responsibility: a request never creates a pool.
+ */
+export type PostgresPool = Pool;
+
 /** Caller owns the pool and must await end() in finally. No connections until first query. */
 export function createPostgresPool(input: unknown): Pool {
   const config = parsePostgresEnv(input);

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { Pool } from "pg";
 import { inTransaction } from "../src/postgres-pool.js";
 import { createPostgresScanRepository } from "../src/postgres.js";
 import { migrate, loadMigrations } from "../src/migrations.js";
@@ -17,8 +18,12 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await verifyTestDatabase();
-  await admin.query("TRUNCATE scan_jobs");
-  await admin.query("TRUNCATE scan_origin_leases");
+  // One statement: scan_jobs and account_identities reference accounts and the authentication
+  // tables reference auth_users, so every referencing table is truncated together rather than
+  // with CASCADE.
+  await admin.query(
+    "TRUNCATE scan_jobs, scan_origin_leases, account_identities, accounts, auth_sessions, auth_accounts, auth_verifications, auth_users",
+  );
 });
 afterAll(async () => {
   await sandbox.close();
@@ -73,7 +78,7 @@ describe("PostgreSQL storage and SQL integrity", () => {
     expect((await admin.query("SELECT * FROM schema_migrations ORDER BY name")).rows).toEqual(
       before.rows,
     );
-    expect(before.rows).toHaveLength(9);
+    expect(before.rows).toHaveLength(11);
   });
   it("applies 006 incrementally on a schema at 005, preserving historical rows and history", async () => {
     await clearSchema();
@@ -88,6 +93,8 @@ describe("PostgreSQL storage and SQL integrity", () => {
       "007_scan_quota_counters.sql",
       "008_retention_indexes.sql",
       "009_origin_leases.sql",
+      "010_accounts.sql",
+      "011_authentication.sql",
     ]);
     // A schema migrated with the historical runner at 005 keeps a persisted 1.3.0 job.
     await inTransaction(admin, async (client) => {
@@ -120,6 +127,198 @@ describe("PostgreSQL storage and SQL integrity", () => {
     expect((await admin.query("SELECT * FROM schema_migrations ORDER BY name")).rows).toEqual(
       before.rows,
     );
+  });
+  it("applies 010 and 011 incrementally on a schema at 009, preserving historical rows and history", async () => {
+    await clearSchema();
+    const all = await loadMigrations();
+    expect(all.map((migration) => migration.name)).toEqual([
+      "001_scan_jobs.sql",
+      "002_monotone_transitions.sql",
+      "003_client_scope.sql",
+      "004_consent_catalog.sql",
+      "005_business_catalog.sql",
+      "006_contact_form_catalog.sql",
+      "007_scan_quota_counters.sql",
+      "008_retention_indexes.sql",
+      "009_origin_leases.sql",
+      "010_accounts.sql",
+      "011_authentication.sql",
+    ]);
+    // A schema migrated with the historical runner at 009 keeps one job per published catalog.
+    await inTransaction(admin, async (client) => {
+      for (const migration of all.slice(0, 9)) {
+        await client.query(migration.sql);
+        await client.query("INSERT INTO schema_migrations (name, checksum) VALUES ($1, $2)", [
+          migration.name,
+          migration.checksum,
+        ]);
+      }
+    });
+    const repository = createPostgresScanRepository(admin);
+    // One published catalog per historical row; the ID stays dot-free to remain a valid opaque ID.
+    const historical = (["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"] as const).map(
+      (catalogVersion, index) => ({
+        catalogVersion,
+        id: `historical-${index}`,
+        scope: `${index}`.repeat(64),
+      }),
+    );
+    for (const row of historical)
+      await repository.createJob({
+        ...job(row.id, undefined, row.scope),
+        catalogVersion: row.catalogVersion,
+      });
+    const before = await Promise.all(historical.map((row) => repository.findJob(row.id)));
+    await migrate(admin);
+    expect((await admin.query("SELECT name FROM schema_migrations ORDER BY name")).rows).toEqual(
+      all.map((migration) => ({ name: migration.name })),
+    );
+    // Every historical row survives the ownership column untouched and still unscoped.
+    expect(await Promise.all(historical.map((row) => repository.findJob(row.id)))).toEqual(before);
+    const newest = historical.at(-1);
+    if (!newest) throw new Error("Missing historical fixture");
+    const account = await repository.createOrResolveAccount(
+      { provider: "oidc", subject: "historical-subject" },
+      "account-historical",
+      time,
+    );
+    if (account.status !== "created") throw new Error("Unexpected repository result");
+    expect(
+      await repository.claimAnonymousScan({
+        scanId: newest.id,
+        clientScopeHash: newest.scope,
+        accountId: "account-historical",
+      }),
+    ).toEqual({ status: "claimed" });
+    expect((await repository.findJob(newest.id))?.accountId).toBe("account-historical");
+    // Idempotence: migrating again changes nothing.
+    const history = await admin.query("SELECT * FROM schema_migrations ORDER BY name");
+    await migrate(admin);
+    expect((await admin.query("SELECT * FROM schema_migrations ORDER BY name")).rows).toEqual(
+      history.rows,
+    );
+  });
+  it("applies 011 on a schema at 010 without touching scans, accounts or jobs", async () => {
+    await clearSchema();
+    const all = await loadMigrations();
+    // The historical state: everything up to the account tables, applied by the historical runner.
+    await inTransaction(admin, async (client) => {
+      for (const migration of all.slice(0, 10)) {
+        await client.query(migration.sql);
+        await client.query("INSERT INTO schema_migrations (name, checksum) VALUES ($1, $2)", [
+          migration.name,
+          migration.checksum,
+        ]);
+      }
+    });
+    const repository = createPostgresScanRepository(admin);
+    const created = await repository.createJob(job("kept-across-011"));
+    if (created.status !== "created") throw new Error("Unexpected repository result");
+    const account = await repository.createOrResolveAccount(
+      { provider: "oidc", subject: "kept-subject" },
+      "account-kept",
+      time,
+    );
+    if (account.status !== "created") throw new Error("Unexpected repository result");
+    expect((await admin.query("SELECT to_regclass('auth_users') AS present")).rows).toEqual([
+      { present: null },
+    ]);
+
+    await migrate(admin);
+    expect((await admin.query("SELECT name FROM schema_migrations ORDER BY name")).rows).toEqual(
+      all.map((migration) => ({ name: migration.name })),
+    );
+    // Only additions: the scan and the internal account are exactly what they were.
+    expect(await repository.findJob("kept-across-011")).toEqual(created.job);
+    expect(await repository.findAccountId({ provider: "oidc", subject: "kept-subject" })).toEqual({
+      status: "found",
+      accountId: "account-kept",
+    });
+    // Nothing in the authentication namespace reaches a scan or an account: its only foreign keys
+    // point at auth_users, and its only cascade stays inside the namespace.
+    const foreignKeys = await admin.query(
+      `SELECT c.conrelid::regclass::text AS "table",
+              c.confrelid::regclass::text AS target,
+              c.confdeltype AS "onDelete"
+         FROM pg_constraint c
+        WHERE c.contype = 'f'
+          AND c.connamespace = current_schema()::regnamespace
+          AND c.conrelid::regclass::text LIKE 'auth%'
+        ORDER BY 1, 2`,
+    );
+    expect(foreignKeys.rows).toEqual([
+      { table: "auth_accounts", target: "auth_users", onDelete: "c" },
+      { table: "auth_sessions", target: "auth_users", onDelete: "c" },
+    ]);
+    // The invariant single use needs: at most one live verification row per identifier.
+    const unique = await admin.query(
+      `SELECT indexdef FROM pg_indexes
+        WHERE schemaname = current_schema() AND indexname = 'auth_verifications_identifier_idx'`,
+    );
+    expect(unique.rows[0]?.indexdef).toContain("UNIQUE");
+    // Idempotence: the runner applies nothing twice and the history does not move.
+    const history = await admin.query("SELECT * FROM schema_migrations ORDER BY name");
+    await migrate(admin);
+    expect((await admin.query("SELECT * FROM schema_migrations ORDER BY name")).rows).toEqual(
+      history.rows,
+    );
+  });
+  it("cascades only inside the authentication namespace and keeps the scan", async () => {
+    const repository = createPostgresScanRepository(admin);
+    const scope = "a".repeat(64);
+    await repository.createJob(job("survives-credential-removal", undefined, scope));
+    const account = await repository.createOrResolveAccount(
+      { provider: "email-code", subject: "library-user-1" },
+      "account-1",
+      time,
+    );
+    if (account.status !== "created") throw new Error("Unexpected repository result");
+    expect(
+      await repository.claimAnonymousScan({
+        scanId: "survives-credential-removal",
+        clientScopeHash: scope,
+        accountId: "account-1",
+      }),
+    ).toEqual({ status: "claimed" });
+    await admin.query(
+      "INSERT INTO auth_users (id, email) VALUES ('auth-user-1', 'person@example.com')",
+    );
+    await admin.query(
+      `INSERT INTO auth_sessions (id, token, "expiresAt", "userId")
+       VALUES ('auth-session-1', 'session-token-1', clock_timestamp() + interval '1 day', 'auth-user-1')`,
+    );
+    await admin.query(
+      `INSERT INTO auth_accounts (id, "accountId", "providerId", "userId")
+       VALUES ('auth-account-1', 'credential', 'credential', 'auth-user-1')`,
+    );
+    // A reissued code has to replace the previous one; the unique index makes the race impossible.
+    await admin.query(
+      `INSERT INTO auth_verifications (id, identifier, value, "expiresAt")
+       VALUES ('auth-verification-1', 'sign-in-otp-person@example.com', 'digest:0',
+               clock_timestamp() + interval '10 minutes')`,
+    );
+    await expect(
+      admin.query(
+        `INSERT INTO auth_verifications (id, identifier, value, "expiresAt")
+         VALUES ('auth-verification-2', 'sign-in-otp-person@example.com', 'digest:0',
+                 clock_timestamp() + interval '10 minutes')`,
+      ),
+    ).rejects.toMatchObject({ code: "23505" });
+
+    await admin.query("DELETE FROM auth_users WHERE id = 'auth-user-1'");
+    expect((await admin.query("SELECT * FROM auth_sessions")).rows).toEqual([]);
+    expect((await admin.query("SELECT * FROM auth_accounts")).rows).toEqual([]);
+    // A verification row has no owner: it is dropped by expiry or by consumption, never by this.
+    expect((await admin.query("SELECT * FROM auth_verifications")).rows).toHaveLength(1);
+    // The scan, its ownership and the internal account outlive the credential that opened them:
+    // the linkage is the pair in account_identities, never a foreign key into the auth tables.
+    expect(await repository.findJob("survives-credential-removal")).toMatchObject({
+      id: "survives-credential-removal",
+      accountId: "account-1",
+    });
+    expect(
+      await repository.findAccountId({ provider: "email-code", subject: "library-user-1" }),
+    ).toEqual({ status: "found", accountId: "account-1" });
   });
   it("admits 1.4.0 and rejects future catalog versions at the CHECK level", async () => {
     const repository = createPostgresScanRepository(admin);
@@ -297,4 +496,91 @@ describe("PostgreSQL storage and SQL integrity", () => {
       ).rejects.toMatchObject({ code: "23502" });
     },
   );
+});
+
+describe("PostgreSQL ownership concurrency across independent pools", () => {
+  const scope = "c".repeat(64);
+  /** Runs one body with two real, independent pools and closes both under all outcomes. */
+  async function withTwoPools(run: (first: Pool, second: Pool) => Promise<void>): Promise<void> {
+    const first = sandbox.createPool();
+    const second = sandbox.createPool();
+    try {
+      await run(first, second);
+    } finally {
+      await Promise.all([first.end(), second.end()]);
+      expect(first.totalCount).toBe(0);
+      expect(second.totalCount).toBe(0);
+    }
+  }
+  it("lets exactly one of two accounts win a concurrent claim from two pools", async () => {
+    await withTwoPools(async (poolA, poolB) => {
+      const a = createPostgresScanRepository(poolA);
+      const b = createPostgresScanRepository(poolB);
+      await a.createJob(job("contended", undefined, scope));
+      for (const [repository, subject, accountId] of [
+        [a, "racer-1", "account-racer-1"],
+        [b, "racer-2", "account-racer-2"],
+      ] as const)
+        expect(
+          await repository.createOrResolveAccount({ provider: "oidc", subject }, accountId, time),
+        ).toEqual({ status: "created", accountId });
+      const outcomes = await Promise.all([
+        a.claimAnonymousScan({
+          scanId: "contended",
+          clientScopeHash: scope,
+          accountId: "account-racer-1",
+        }),
+        b.claimAnonymousScan({
+          scanId: "contended",
+          clientScopeHash: scope,
+          accountId: "account-racer-2",
+        }),
+      ]);
+      expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(["claimed", "not_found"]);
+      // Exactly the winner owns it, and the loser's replay keeps answering not_found.
+      const owner = outcomes[0]?.status === "claimed" ? "account-racer-1" : "account-racer-2";
+      const loser = owner === "account-racer-1" ? "account-racer-2" : "account-racer-1";
+      expect((await a.findJob("contended"))?.accountId).toBe(owner);
+      expect(
+        await b.claimAnonymousScan({
+          scanId: "contended",
+          clientScopeHash: scope,
+          accountId: loser,
+        }),
+      ).toEqual({ status: "not_found" });
+      expect((await a.findJob("contended"))?.accountId).toBe(owner);
+    });
+  });
+  it("resolves one identity once and replays a concurrent claim idempotently from two pools", async () => {
+    await withTwoPools(async (poolA, poolB) => {
+      const a = createPostgresScanRepository(poolA);
+      const b = createPostgresScanRepository(poolB);
+      await a.createJob(job("replayed", undefined, scope));
+      const resolutions = await Promise.all([
+        a.createOrResolveAccount({ provider: "oidc", subject: "shared" }, "account-shared", time),
+        b.createOrResolveAccount({ provider: "oidc", subject: "shared" }, "account-shared", time),
+      ]);
+      expect(resolutions.map((resolution) => resolution.status).sort()).toEqual([
+        "created",
+        "existing",
+      ]);
+      expect(
+        (await admin.query("SELECT count(*)::int AS count FROM account_identities")).rows,
+      ).toEqual([{ count: 1 }]);
+      const outcomes = await Promise.all([
+        a.claimAnonymousScan({
+          scanId: "replayed",
+          clientScopeHash: scope,
+          accountId: "account-shared",
+        }),
+        b.claimAnonymousScan({
+          scanId: "replayed",
+          clientScopeHash: scope,
+          accountId: "account-shared",
+        }),
+      ]);
+      expect(outcomes).toEqual([{ status: "claimed" }, { status: "claimed" }]);
+      expect(await a.findJob("replayed")).toMatchObject({ accountId: "account-shared" });
+    });
+  });
 });

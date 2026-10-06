@@ -51,6 +51,12 @@ function makeEntryFactory(overrides: { failures?: number; delayMs?: number } = {
         submit: (input: unknown) => application.submit(input),
         read: (id: unknown, clientScopeHash: string) => application.read(id, clientScopeHash),
       },
+      // The shared pool is part of the entry: this fake one is never connected to anything.
+      pool: {} as ScanApiPoolEntry["pool"],
+      accounts: {
+        resolveAccount: (identity: unknown) => application.resolveAccount(identity),
+        claimAnonymousScan: (input: unknown) => application.claimAnonymousScan(input),
+      },
       checkReadiness: async () => true,
       dispose: async () => {
         disposed++;

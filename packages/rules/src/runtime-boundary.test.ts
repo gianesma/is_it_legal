@@ -240,7 +240,14 @@ describe("runtime and publication boundaries", () => {
         // Local report PDF only: font/image/line-breaking codecs, no model/provider or network.
         // Keep it excluded from the scanner, worker and rule engine (docs/scan-report-flow.md).
         const webPdf = folder === "apps/web" && name === "pdfkit";
-        expect(allowed.has(name) || webPdf, `Unreviewed runtime dependency: ${name}`).toBe(true);
+        // Web-only authentication: the pinned library, confined to apps/web/src/lib/auth, over the
+        // shared PostgreSQL pool and without an ORM. No AI, no provider, no network at import.
+        // Keep it excluded from the scanner, worker and rule engine (docs/authentication.md).
+        const webAuth = folder === "apps/web" && name === "better-auth";
+        expect(
+          allowed.has(name) || webPdf || webAuth,
+          `Unreviewed runtime dependency: ${name}`,
+        ).toBe(true);
       }
     }
   });

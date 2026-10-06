@@ -13,8 +13,8 @@ integrazioni esterne o credenziali senza un compito che li richieda.
 
 ## Struttura
 
-- `apps/web`: Next.js App Router, pagina provvisoria e future API.
-- `apps/worker`: processo Node separato; valida la configurazione, esegue un job offline, verifica la coda vuota ed esce.
+- `apps/web`: Next.js App Router. Le route sono gusci sottili sopra la composizione in `src/lib/scan-api` e `src/lib/auth`; la seconda è disattivata per default e non esiste alcun provider email reale.
+- `apps/worker`: processo Node separato; valida la configurazione, esegue un job offline, verifica la coda vuota ed esce. `worker:check` usa l'entry dedicata `check-entry.ts`: non legge `.env`, non importa daemon, health, executor o PostgreSQL e ignora le variabili daemon/rete, quindi resta offline e termina da qualsiasi directory.
 - `packages/shared`: schemi Zod, tipi derivati, URL ed environment.
 - `packages/scanner-core`: orchestrazione, trasporto HTTP Node protetto, collector di trasporto e HTML statico limitato.
 - `packages/rules`: catalogo tecnico versionato, applicabilità e valutazione pure; nessuna regola legale.
@@ -59,8 +59,13 @@ conservati, non l'aggiornamento del vecchio hash per far passare i test.
 
 `pnpm install --frozen-lockfile`, `pnpm dev`, `pnpm build`, `pnpm lint`,
 `pnpm typecheck`, `pnpm test`, `pnpm format`, `pnpm format:check`, `pnpm worker:check`.
+`pnpm check:all` aggiunge le suite che richiedono PostgreSQL reale
+(`pnpm test:database`, `pnpm test:integration`) e `pnpm worker:check`; le due
+suite PostgreSQL sono opt-in e non partono senza il database di test dedicato.
 Turbo compila le dipendenze prima dei controlli; non lanciare test dei singoli
 workspace su un checkout pulito senza prima compilarne le dipendenze.
+`pnpm worker:check` è offline e terminante da qualsiasi directory: non dipende
+da `.env` locali né dalle variabili d'ambiente del processo.
 Non lasciare server attivi al termine, non fare deploy o commit senza richiesta.
 
 ## Sicurezza dello scanner
@@ -306,6 +311,37 @@ richiede il salvataggio del report. Errori pubblici solo a codice e messaggio
 fisso: non loggare job completi o cause native. La memoria non offre durabilità
 o garanzie distribuite. Il worker run-once usa solo fixture, mai input CLI per
 scansioni arbitrarie; nessuna API pubblica o scansione reale abilitata.
+
+## Account provider-neutral e proprietà delle scansioni
+
+Il principal è discriminato in shared/scan-ownership.ts: anonimo con
+`clientScopeHash` oppure account con `accountId`. `canAccessScan` è l'unica
+decisione di proprietà: le superfici future (report, PDF, JSON, prompt AI,
+dashboard account) passano da `application.readForPrincipal`, mai da confronti
+duplicati di identificatori. Ogni diniego è lo stesso `not_found`: non
+distinguere "non esiste" da "non è tuo" e non enumerare job altrui. La claim
+(`application.claimAnonymousScan`) è atomica e idempotente, valida in ogni stato
+del ciclo di vita, non modifica richiesta, stato, fase, report, lease, chiave
+idempotente o quota, non ammette trasferimenti successivi tra account e revoca
+l'accesso anonimo. Provider e subject non compaiono in log, errori pubblici,
+report o risposte. Persistenza: migrazione forward-only 010 (le 001–009 restano
+byte-identiche), `accounts` + `account_identities` con PK `(provider, subject)`,
+`scan_jobs.account_id` nullable con foreign key `ON DELETE RESTRICT`; le righe
+storiche restano `NULL` e non vengono riscritte. Il ramo `account_id` del trigger
+`enforce_scan_job_transition` ammette solo `NULL` → valore con tutte le altre
+colonne identiche: nessun ORM e nessuna dipendenza nuova.
+
+L'autenticazione è un adapter sopra questa fondazione, in
+`apps/web/src/lib/auth`: Better Auth 1.7.7 con il plugin Email OTP ufficiale,
+sul pool condiviso e senza ORM, disattivata per default. Il principal account è
+prodotto **solo** da lì, dopo una verifica riuscita, tramite
+`resolveAccount({ provider: "email-code", subject })`; nessun header HTTP viene
+interpretato come identità e non va creata autenticazione fittizia altrove.
+L'email resta confinata nel namespace `auth_*` (migrazione 011): non copiarla in
+`scan_jobs`, report, log o metadati di pagamento, e non usarla come chiave di
+proprietà. Nessun provider email reale è configurato: l'unico adapter è quello
+catturante, iniettabile solo nei test. Dettagli e runbook in
+`docs/authentication.md`.
 
 ## graphify
 

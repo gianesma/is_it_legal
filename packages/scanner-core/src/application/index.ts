@@ -1,5 +1,9 @@
 import {
+  canAccessScan,
+  externalIdentitySchema,
   managedScanJobSchema,
+  scanClaimRequestSchema,
+  scanPrincipalSchema,
   scanSubmissionSchema,
   clientScopeHashSchema,
   opaqueJobIdSchema,
@@ -9,7 +13,10 @@ import {
   runningScanPhaseSchema,
 } from "@site-compliance/shared";
 import type {
+  AccountLookup,
+  AccountResolution,
   ManagedScanJob,
+  ScanClaimOutcome,
   ScanRequest,
   ScanReport,
   RunningScanPhase,
@@ -102,6 +109,30 @@ export function createScanApplication(dependencies: {
 }) {
   const { repository, executor } = dependencies;
   const now = () => managedScanJobSchema.shape.updatedAt.parse(dependencies.clock());
+  /**
+   * The one scoped read path: every surface (report page, PDF, JSON, future AI prompt and the
+   * future account dashboard) goes through the shared ownership policy with a discriminated
+   * principal, and a denial is always the same not_found that reveals nothing about the scan.
+   */
+  const readWith = async (
+    id: unknown,
+    authorize: (job: ManagedScanJob) => boolean,
+  ): Promise<ApplicationResult<ManagedScanJob>> => {
+    const parsed = opaqueJobIdSchema.safeParse(id);
+    if (!parsed.success) return failure(publicScanError("invalid_input", "waiting"), ["id"]);
+    try {
+      const job = await repository.findJob(parsed.data);
+      if (!job || !authorize(job)) return failure(publicScanError("not_found", "waiting"));
+      return { ok: true, value: job };
+    } catch (error) {
+      return failure(
+        publicScanError(
+          error instanceof RepositoryUnavailableError ? "repository_unavailable" : "internal_error",
+          "waiting",
+        ),
+      );
+    }
+  };
   return {
     async submit(
       input: unknown,
@@ -170,24 +201,91 @@ export function createScanApplication(dependencies: {
         );
       }
     },
+    /** Legacy HTTP path: an anonymous caller is a principal, a caller with no scope is not. */
     async read(id: unknown, clientScopeHash?: string): Promise<ApplicationResult<ManagedScanJob>> {
-      const parsed = opaqueJobIdSchema.safeParse(id);
-      if (!parsed.success) return failure(publicScanError("invalid_input", "waiting"), ["id"]);
       const scope =
         clientScopeHash === undefined
           ? undefined
           : clientScopeHashSchema.safeParse(clientScopeHash);
-      if (scope && !scope.success)
-        // An unusable scope reveals nothing about job existence.
-        return failure(publicScanError("not_found", "waiting"));
+      return readWith(id, (job) =>
+        scope?.success
+          ? // An unusable scope reveals nothing about job existence: it can only deny.
+            canAccessScan({ kind: "anonymous", clientScopeHash: scope.data }, job)
+          : // No cookie at all is not a principal: it only ever reaches a legacy unscoped row.
+            job.clientScopeHash === undefined && job.accountId === undefined,
+      );
+    },
+    /**
+     * Principal-scoped read for every future surface. The principal must be the verified,
+     * already-discriminated value produced by a future authentication adapter: no route accepts
+     * one yet, and no HTTP header is ever read as one. An unusable principal can never become an
+     * account, so it only denies.
+     */
+    async readForPrincipal(
+      principal: unknown,
+      id: unknown,
+    ): Promise<ApplicationResult<ManagedScanJob>> {
+      const parsed = scanPrincipalSchema.safeParse(principal);
+      if (!parsed.success) return failure(publicScanError("not_found", "waiting"));
+      return readWith(id, (job) => canAccessScan(parsed.data, job));
+    },
+    /**
+     * Provider-neutral account resolution, called by the future authentication adapter with an
+     * identity it has already verified. The external pair never leaves this method: only an
+     * internal account identifier is returned, and a repeated or concurrent call for the same
+     * pair resolves to the same account instead of creating a second one.
+     */
+    async resolveAccount(identity: unknown): Promise<ApplicationResult<AccountResolution>> {
+      const parsed = externalIdentitySchema.safeParse(identity);
+      if (!parsed.success) return failure(publicScanError("invalid_input", "waiting"));
       try {
-        const job = await repository.findJob(parsed.data);
-        if (
-          !job ||
-          (job.clientScopeHash ?? undefined) !== (scope?.success ? scope.data : undefined)
-        )
-          return failure(publicScanError("not_found", "waiting"));
-        return { ok: true, value: job };
+        const timestamp = now();
+        return {
+          ok: true,
+          value: await repository.createOrResolveAccount(parsed.data, dependencies.id(), timestamp),
+        };
+      } catch (error) {
+        return failure(
+          publicScanError(
+            error instanceof RepositoryUnavailableError
+              ? "repository_unavailable"
+              : "internal_error",
+            "waiting",
+          ),
+        );
+      }
+    },
+    /** Sanitized account lookup by external identity; an unknown pair is simply absent. */
+    async findAccount(identity: unknown): Promise<ApplicationResult<AccountLookup>> {
+      const parsed = externalIdentitySchema.safeParse(identity);
+      if (!parsed.success) return failure(publicScanError("invalid_input", "waiting"));
+      try {
+        return { ok: true, value: await repository.findAccountId(parsed.data) };
+      } catch (error) {
+        return failure(
+          publicScanError(
+            error instanceof RepositoryUnavailableError
+              ? "repository_unavailable"
+              : "internal_error",
+            "waiting",
+          ),
+        );
+      }
+    },
+    /**
+     * Claims an anonymously created scan for an internal account. The operation is atomic and
+     * idempotent, so a replay reports exactly what the first claim reported, and a wrong scope,
+     * an unknown scan or another account's scan are all the same not_found.
+     */
+    async claimAnonymousScan(input: unknown): Promise<ApplicationResult<ScanClaimOutcome>> {
+      const parsed = scanClaimRequestSchema.safeParse(input);
+      if (!parsed.success)
+        return parsed.error.issues.some((issue) => issue.path[0] === "scanId")
+          ? failure(publicScanError("invalid_input", "waiting"), ["id"])
+          : // A malformed scope or account is not an account: it reveals nothing either.
+            failure(publicScanError("not_found", "waiting"));
+      try {
+        return { ok: true, value: await repository.claimAnonymousScan(parsed.data) };
       } catch (error) {
         return failure(
           publicScanError(

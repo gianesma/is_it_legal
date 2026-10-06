@@ -1,9 +1,14 @@
 import {
+  accountIdSchema,
+  accountLookupSchema,
+  accountResolutionSchema,
+  externalIdentitySchema,
   managedScanJobSchema,
   canonicalSubmissionKey,
   clientScopeHashSchema,
   opaqueJobIdSchema,
   idempotencyKeySchema,
+  scanClaimOutcomeSchema,
   scanLeaseDurationSchema,
 } from "@site-compliance/shared";
 import type { ManagedScanJob } from "@site-compliance/shared";
@@ -62,8 +67,16 @@ export function createMemoryScanRepository(
   const keys = new Map<string, string>();
   const counters = new Map<string, number>();
   const leases = new Map<string, OriginLeaseRecord>();
+  const accounts = new Map<string, { createdAt: string }>();
+  /** Keyed by the validated pair only; the identity itself is never stored, returned or logged. */
+  const identities = new Map<string, string>();
   const counterKey = (scope: string, windowStart: number, key: string) =>
     `${scope}\n${windowStart}\n${key}`;
+  /** Validates the pair and rebuilds the key from the parsed values, never from raw input. */
+  function identityKey(identity: { provider: string; subject: string }): string {
+    const parsed = externalIdentitySchema.parse(identity);
+    return `${parsed.provider}\n${parsed.subject}`;
+  }
   function owned(id: string, token: string) {
     const record = jobs.get(id);
     if (!record) return { status: "not_found" as const };
@@ -278,6 +291,51 @@ export function createMemoryScanRepository(
     },
     async findReport(id) {
       return structuredClone(jobs.get(id)?.job.report ?? null);
+    },
+    async createOrResolveAccount(identity, accountId, createdAt) {
+      const key = identityKey(identity);
+      const parsedAccountId = accountIdSchema.parse(accountId);
+      // Validation precedes any mutation, so an invalid timestamp cannot leave an account behind.
+      const created = managedScanJobSchema.shape.updatedAt.parse(createdAt);
+      const existing = identities.get(key);
+      // Single-threaded between the read and the write: no interleaving is possible here.
+      if (existing !== undefined)
+        return structuredClone(
+          accountResolutionSchema.parse({ status: "existing", accountId: existing }),
+        );
+      accounts.set(parsedAccountId, { createdAt: created });
+      identities.set(key, parsedAccountId);
+      return structuredClone(
+        accountResolutionSchema.parse({ status: "created", accountId: parsedAccountId }),
+      );
+    },
+    async findAccountId(identity) {
+      const accountId = identities.get(identityKey(identity));
+      return structuredClone(
+        accountLookupSchema.parse(
+          accountId === undefined ? { status: "not_found" } : { status: "found", accountId },
+        ),
+      );
+    },
+    async claimAnonymousScan(claim) {
+      const id = opaqueJobIdSchema.parse(claim.scanId);
+      const scope = clientScopeHashSchema.parse(claim.clientScopeHash);
+      const accountId = accountIdSchema.parse(claim.accountId);
+      // The account must already exist, exactly as the restrictive foreign key requires.
+      if (!accounts.has(accountId)) throw new Error("Invalid repository operation");
+      const record = jobs.get(id);
+      const job = record?.job;
+      // Only a scoped job is claimable: a legacy unscoped row has no anonymous owner to transfer.
+      const scoped = job?.clientScopeHash === scope ? job : undefined;
+      const unclaimed = scoped !== undefined && scoped.accountId === undefined;
+      // A repeat by the owning account is idempotent; every other mismatch is a plain not_found.
+      const replay = scoped !== undefined && scoped.accountId === accountId;
+      if (!unclaimed && !replay)
+        return structuredClone(scanClaimOutcomeSchema.parse({ status: "not_found" }));
+      // Ownership only: the row keeps its request, state, report, quota and a running lease.
+      if (unclaimed && record && scoped)
+        jobs.set(id, { ...record, job: managedScanJobSchema.parse({ ...scoped, accountId }) });
+      return structuredClone(scanClaimOutcomeSchema.parse({ status: "claimed" }));
     },
   };
 }

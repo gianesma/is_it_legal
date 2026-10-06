@@ -15,7 +15,8 @@
     "production:preflight": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database preflight",
     "production:preflight:examples": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database preflight:examples",
     "test:database": "turbo run build --filter=@site-compliance/database && pnpm --filter @site-compliance/database test:database",
-    "check:all": "pnpm check && pnpm db:migrate:test && pnpm test:database && pnpm worker:check",
+    "test:integration": "turbo run build --filter=@site-compliance/web && pnpm --filter @site-compliance/web test:integration",
+    "check:all": "pnpm check && pnpm db:migrate:test && pnpm test:database && pnpm test:integration && pnpm worker:check",
     "smoke:e2e": "turbo run build --filter=@site-compliance/worker && pnpm --filter @site-compliance/web test:smoke",
     "dev": "turbo run dev --filter=@site-compliance/web",
     "build": "turbo run build",
@@ -24,7 +25,7 @@
     "test": "turbo run test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "worker:check": "turbo run build --filter=@site-compliance/worker && pnpm --filter @site-compliance/worker start"
+    "worker:check": "turbo run build --filter=@site-compliance/worker && pnpm --filter @site-compliance/worker worker:check"
   },
   "devDependencies": {
     "@types/node": "22.19.15",
@@ -36,5 +37,10 @@
     "typescript-eslint": "8.70.0",
     "vite": "7.3.6",
     "vitest": "4.1.11"
+  },
+  "pnpm": {
+    "overrides": {
+      "kysely": "0.28.17"
+    }
   }
 }

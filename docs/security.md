@@ -414,6 +414,15 @@ URL e query possono ancora essere personali. Non serializzare job completi nei
 log. Prima di una futura API serviranno autorizzazione, DTO appropriati, retention
 e ambito utente per l'idempotenza, oggi globale nella singola istanza repository.
 
+La proprietà della scansione è una decisione unica e centralizzata
+(`canAccessScan` su un principal discriminato), non un confronto ripetuto nelle
+route. Ogni diniego — job inesistente, ambito anonimo diverso, account diverso,
+job posseduto letto da anonimo — è lo stesso `not_found`: nessuna superficie
+distingue "non esiste" da "non è tuo" e nessuna enumera i job altrui. La claim di
+una scansione anonima è idempotente e atomica, quindi nemmeno il replay rivela se
+il job esisteva già ed è indistinguibile dal caso `not_found` per ogni input non
+valido.
+
 Il token di acquisizione è interno e non compare nel job. La memoria impedisce
 doppie acquisizioni solo nella stessa istanza: implementa lease e recupero ma non
 durabilità o coordinamento distribuito. PostgreSQL persiste questi contratti.
@@ -443,6 +452,38 @@ il row lock e nella UPDATE finale; un vecchio worker non può finalizzare un nuo
 tentativo. Il rinnovo non accorcia la lease. Terminali senza ownership/lease;
 report obbligatorio per completed/partial, errore pubblico per failed. Le mutazioni
 normali restituiscono conflitti strutturati senza esporre dettagli PostgreSQL.
+
+Account e identità esterne restano minimizzati: si persistono soltanto un
+identificatore interno opaco e la coppia `(provider, subject)` necessaria a
+risolvere un principal già verificato. L'autenticazione non cambia questa regola:
+l'identità esterna è `(email-code, <id della libreria>)` e l'email resta confinata
+nel namespace `auth_*`, mai in `scan_jobs`, report, log o metadati di pagamento.
+Non si memorizzano password né profili Paddle, e nessuna tabella contiene token di
+accesso di provider. Provider, subject e hash dell'ambito non compaiono in log,
+errori pubblici, report o risposte HTTP: le porte restituiscono solo l'identificatore
+interno e gli esiti strutturati. La risoluzione dell'identità è serializzata da un
+advisory lock per identità; la claim è una singola UPDATE con predicato
+`account_id IS NULL`, quindi a READ COMMITTED un solo account può associare un job
+anche tra pool indipendenti. La migrazione `010_accounts.sql` è additiva e
+forward-only: le righe storiche mantengono `account_id NULL` e non vengono
+riscritte, e le foreign key sono `ON DELETE RESTRICT`, mai `CASCADE` o
+`SET NULL`, così eliminare un account non trasferisce né cancella scansioni.
+
+Il namespace dell'autenticazione (migrazione 011) è l'unico luogo che conserva
+dati personali: l'indirizzo email in `auth_users.email` e il suo digest in
+`auth_verifications`, più `ipAddress`/`userAgent` di sessione. Il codice OTP è
+persistito solo come digest SHA-256 con confronto a tempo costante, non è mai
+restituito da una route né scritto in un log, e il token di sessione esiste in
+chiaro solo nel cookie `HttpOnly` (`SameSite=Lax`, `Path=/`, `Secure` e prefisso
+`__Secure-` in produzione, mai in un corpo JSON). Nessuna foreign key collega il
+namespace `auth_*` a `accounts`, `account_identities` o `scan_jobs`: eliminare una
+credenziale revoca sessioni e identità del provider e non tocca la storia. Le
+richieste e le verifiche di codice sono indistinguibili tra indirizzo nuovo,
+esistente e invio fallito, i budget per destinatario e per origine usano digest con
+la chiave segreta del deployment (nessun indirizzo in chiaro nei contatori) e ogni
+riga di log passa da un unico punto di redazione. Un deployment multi-istanza dovrà
+spostare i contatori su storage condiviso: oggi vivono nella memoria del processo.
+Dettagli e minacce residue in [authentication.md](authentication.md).
 
 Migrazioni eseguite separatamente dal runtime, transazionali, serializzate tramite
 advisory lock e con checksum SHA-256 verificati. In produzione usare ruoli distinti:

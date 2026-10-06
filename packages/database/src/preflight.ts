@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import {
   MIGRATION_EXPECTATIONS,
+  parseAuthEnv,
   parseDatabaseEnv,
   parseOneShotEnv,
   parsePostgresEnv,
@@ -291,6 +292,17 @@ export const EXAMPLE_FILES = [
 const PLATFORM_SUPPLIED_KEYS = new Set(["NODE_ENV"]);
 
 /**
+ * Optional authentication variables with no default value: parsing an empty input drops them
+ * from the result object, so their names are listed here instead of being read back from it.
+ */
+const AUTH_OPTIONAL_KEYS = [
+  "AUTH_SECRET",
+  "AUTH_PUBLIC_URL",
+  "AUTH_TRUSTED_ORIGINS",
+  "AUTH_EMAIL_PROVIDER",
+] as const;
+
+/**
  * The complete set of variable names from the real schemas, derived by parsing synthetic
  * minimal inputs (defaults applied), plus the two literal names of the dedicated test
  * database parser. No manual re-listing of schema fields.
@@ -299,6 +311,7 @@ export function exampleKnownKeys(): Set<string> {
   const keys = new Set<string>();
   const parsedList: unknown[] = [
     parseWebEnv({}),
+    parseAuthEnv({}),
     parseWorkerEnv({}),
     parseDatabaseEnv({}),
     parseRetentionEnv({ DATABASE_URL: EXAMPLE_DATABASE_URL }),
@@ -313,6 +326,7 @@ export function exampleKnownKeys(): Set<string> {
     for (const key of Object.keys(parsed as Record<string, unknown>)) keys.add(key);
   keys.add("TEST_DATABASE_URL");
   keys.add("ALLOW_TEST_DATABASE_RESET");
+  for (const key of AUTH_OPTIONAL_KEYS) keys.add(key);
   return keys;
 }
 

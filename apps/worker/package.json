@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "start": "node dist/index.js",
+    "worker:check": "node dist/check-entry.js",
     "one-shot": "node dist/one-shot-entry.js",
     "dev": "tsx watch src/index.ts"
   },

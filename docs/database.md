@@ -49,6 +49,28 @@ Indici: PK ID, UNIQUE chiave idempotente (NULL distinti), UNIQUE token attivi,
 indice parziale coda per creazione/ID e indice parziale recovery per scadenza.
 L'ordinamento degli ID usa COLLATE "C", coerente con il confronto della memoria.
 
+`010_accounts.sql` introduce la fondazione provider-neutral degli account:
+`accounts`, `account_identities` e la colonna `scan_jobs.account_id`. È descritta
+in "Account e proprietà delle scansioni"; le migrazioni 001–009 restano
+byte-identiche.
+
+`011_authentication.sql` è l'ultima migrazione e aggiunge il namespace
+dell'autenticazione: `auth_users`, `auth_sessions`, `auth_accounts` e
+`auth_verifications`, con i nomi esatti dei quattro modelli della versione
+fissata di Better Auth (1.7.7). Gli identificatori della libreria sono opachi e
+non compaiono in nessuna colonna di `scan_jobs`; le foreign key interne al
+namespace sono `ON DELETE CASCADE`, ma **nessuna** chiave esterna punta a
+`accounts`, `account_identities` o `scan_jobs`, in nessuna delle due direzioni.
+Eliminare una credenziale revoca quindi sessioni e identità del provider e
+lascia intatti account interno, proprietà e storia delle scansioni. `auth_users.email`
+è unico come richiede la libreria; `auth_verifications.identifier` porta un
+**indice unico** deliberato, che è una deviazione dichiarata dallo schema atteso
+dalla libreria (che lo dichiara non unico): il consumo monouso e la rotazione
+richiedono che non possano esistere due codici vivi per lo stesso indirizzo.
+`auth_sessions` conserva il token come valore opaco (32 caratteri) perché la
+revoca è lato server, più `ipAddress` e `userAgent` del client. Dettagli,
+configurazione e runbook di revoca in `docs/authentication.md`.
+
 Il runner legge solo SQL distribuito con il pacchetto, nomi numerati univoci in
 ordine lessicografico, checksum SHA-256 dei byte UTF-8 esatti. `.gitattributes`
 mantiene LF nei file SQL. Registra nome/checksum/data nello schema corrente
@@ -116,7 +138,8 @@ Un INSERT concorrente attende il vincitore; una successiva SELECT a READ COMMITT
 ne vede il risultato e confronta richiesta canonica e catalogo, non solo l'hash.
 Payload equivalente restituisce existing, diverso conflict. Senza chiave ogni
 invio crea un job diverso; nessuna deduplica per URL. La chiave è globale nella
-tabella: non esiste ancora separazione per utente/tenant.
+tabella: `account_id` è proprietà, non un discriminante della chiave, quindi
+neppure questo incremento introduce una separazione per account nella deduplica.
 
 La claim usa una CTE con:
 
@@ -164,6 +187,70 @@ La memoria condivide le transizioni pure e la suite comportamentale, usa una Map
 senza await tra controllo/scrittura e un clock lease iniettabile. Offre la stessa
 semantica ma non durabilità o coordinamento tra processi. Nessuna simulazione SQL.
 
+## Account e proprietà delle scansioni
+
+`accounts` conserva soltanto un identificatore interno opaco (`id` text, PK, stessa
+forma di `scan_jobs.id`) e la data di creazione: nessuna email, password, codice OTP,
+profilo Paddle o altro dato personale. L'identificatore è generato
+dall'applicazione e non deriva mai dall'identità esterna.
+
+`account_identities` mappa un'identità esterna sulla chiave primaria
+`(provider, subject)`: quella PK _è_ il vincolo di unicità, quindi una coppia
+risolve per sempre lo stesso account. `provider` è una chiave stabile minuscola,
+`subject` è ASCII stampabile senza spazi né separatori, così un subject non può
+iniettare righe, prefissi o nuova sintassi. La tabella non contiene attributi del
+provider: nessun nome, email o token. `account_identities_account_idx` serve alla
+futura elencazione per account e alla verifica di integrità referenziale; la
+risoluzione legge soltanto la PK.
+
+`scan_jobs.account_id` è nullable perché è la proprietà, non un attributo del job:
+una riga anonima ha `account_id NULL` e resta leggibile esattamente come prima.
+Nessun vincolo esistente è stato allentato e nessuna riga storica è riscritta o
+reinterpretata. La migrazione non riempie la colonna: le righe create dalle versioni
+1.0.0–1.4.0 conservano `NULL` e il loro ambito client, se presente.
+
+Entrambe le foreign key sono esplicite e `ON DELETE RESTRICT`, mai `CASCADE` né
+`SET NULL`: eliminare un account non può trasferire una scansione, cancellarla o
+lasciare un'identità orfana. `scan_jobs_account_idx` è parziale
+(`WHERE account_id IS NOT NULL`) e ordina per creazione: indicizza solo le righe
+possedute e non appesantisce le righe anonime.
+
+La proprietà è scrivibile una sola volta. Il trigger `enforce_scan_job_transition`
+è stato ridefinito con un ramo dedicato: un aggiornamento che cambia `account_id`
+è ammesso solo se il vecchio valore è `NULL`, il nuovo non è `NULL` e **ogni altra
+colonna è identica**. Ogni altro cambiamento di `account_id` — trasferimento tra
+account, ritorno ad anonimo — è rifiutato con `23514 'Invalid scan job ownership'`.
+Il ramo esiste proprio per non indebolire la guardia sui job terminali: senza di
+esso la claim su un job `completed`/`partial`/`failed` sarebbe impossibile. Poiché
+solo `account_id` cambia, la claim non tocca richiesta, stato, fase, report, lease,
+token, chiave idempotente, quote o timestamp, e resta valida in ogni stato del
+ciclo di vita.
+
+La risoluzione dell'identità (`createOrResolveAccount`) è una transazione che
+acquisisce `pg_advisory_xact_lock(1935892852, <int32 di SHA-256(provider|subject)>)`
+e poi legge la PK: due processi che registrano la stessa identità si serializzano,
+il primo inserisce l'account e l'identity, il secondo le ritrova. Il lock è per
+identità, non globale, quindi identità diverse non si bloccano a vicenda.
+
+`claimAnonymousScan` è una singola
+`UPDATE scan_jobs SET account_id = $3 WHERE id = $1 AND client_scope_hash = $2
+AND account_id IS NULL`. A READ COMMITTED, due claim concorrenti sullo stesso job
+si serializzano sul row lock e la seconda ri-valuta il predicato sull'ultima
+versione, quindi non trova più `account_id IS NULL`: un solo account vince anche
+tra pool indipendenti, senza advisory lock aggiuntivo. Zero righe aggiornate
+ricade su una SELECT della stessa riga con `id`, scope e account: se il job è già
+dell'account richiesto la claim è idempotente (`claimed`), altrimenti — scope
+sbagliato, job inesistente, riga legacy senza ambito, account diverso o account
+inesistente — il risultato è l'identico `not_found`. Non esiste un percorso che
+distinguerebbe "job di un altro" da "job che non esiste", quindi il repository non
+è un oracolo di esistenza. L'input è validato prima di toccare il database e un
+account inesistente è un errore operativo, mai una scrittura parziale.
+
+L'adapter in memoria usa le stesse transizioni pure e lo stesso contratto
+comportamentale, con copie isolate in lettura e scrittura. La differenza dichiarata
+resta quella degli altri metodi: nessuna durabilità e nessun coordinamento tra
+processi.
+
 ## Sviluppo locale e verifiche
 
 Nell'ambiente di implementazione Docker/Compose e PostgreSQL Windows non sono
@@ -186,7 +273,7 @@ pnpm db:migrate       # DATABASE_URL: sviluppo o ambiente esplicitamente scelto
 pnpm db:migrate:test  # TEST_DATABASE_URL e ALLOW_TEST_DATABASE_RESET=1
 pnpm test:database    # suite reale separata, mai inclusa in pnpm test
 pnpm check           # format, lint, tipi, test offline e build
-pnpm worker:check    # default: memoria, fixture e verifica coda vuota
+pnpm worker:check    # default: memoria, fixture e coda vuota; entry offline, esce da sola
 pnpm check:all       # include anche migrazioni e test sul database dedicato
 ```
 

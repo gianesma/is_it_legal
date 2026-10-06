@@ -10,6 +10,10 @@ export interface Harness {
   advance?(ms: number): Promise<void>;
   close(): Promise<void>;
 }
+/** A fixed anonymous scope for the ownership suites; never a real cookie token. */
+const scope = "a".repeat(64);
+const otherScope = "b".repeat(64);
+const identity = { provider: "oidc", subject: "subject-1" };
 export function repositoryContract(name: string, setup: () => Promise<Harness>) {
   describe(name, () => {
     let harness: Harness;
@@ -400,6 +404,235 @@ export function repositoryContract(name: string, setup: () => Promise<Harness>) 
         await expect(
           repository.completeJob("a-1", "worker-1", "not-a-hash", report(claim.job), time),
         ).rejects.toThrow();
+      });
+    });
+
+    describe("provider-neutral accounts and scan ownership", () => {
+      it("resolves an external identity idempotently and never creates a second account", async () => {
+        expect(await repository.createOrResolveAccount(identity, "account-1", time)).toEqual({
+          status: "created",
+          accountId: "account-1",
+        });
+        // A later resolution of the same pair keeps the first account, whatever id is proposed.
+        expect(await repository.createOrResolveAccount(identity, "account-2", time)).toEqual({
+          status: "existing",
+          accountId: "account-1",
+        });
+        // Identities are distinct pairs: same subject on another provider is another account.
+        expect(
+          await repository.createOrResolveAccount(
+            { provider: "paddle", subject: identity.subject },
+            "account-3",
+            time,
+          ),
+        ).toEqual({ status: "created", accountId: "account-3" });
+        expect(
+          await repository.createOrResolveAccount(
+            { provider: identity.provider, subject: "subject-2" },
+            "account-4",
+            time,
+          ),
+        ).toEqual({ status: "created", accountId: "account-4" });
+        expect(await repository.findAccountId(identity)).toEqual({
+          status: "found",
+          accountId: "account-1",
+        });
+        expect(await repository.findAccountId({ provider: "oidc", subject: "absent" })).toEqual({
+          status: "not_found",
+        });
+      });
+      it("resolves one account under concurrent creation of the same identity", async () => {
+        const outcomes = await Promise.all(
+          Array.from({ length: 8 }, (_, index) =>
+            repository.createOrResolveAccount(identity, `account-${index}`, time),
+          ),
+        );
+        expect(outcomes.filter((outcome) => outcome.status === "created")).toHaveLength(1);
+        expect(new Set(outcomes.map((outcome) => outcome.accountId)).size).toBe(1);
+        expect(await repository.findAccountId(identity)).toEqual({
+          status: "found",
+          accountId: outcomes[0]?.accountId,
+        });
+      });
+      it("rejects malformed identities and account identifiers without creating anything", async () => {
+        await expect(
+          repository.createOrResolveAccount({ provider: "OIDC", subject: "s" }, "account-1", time),
+        ).rejects.toThrow();
+        await expect(
+          repository.createOrResolveAccount(
+            { provider: "oidc", subject: "has space" },
+            "account-1",
+            time,
+          ),
+        ).rejects.toThrow();
+        await expect(repository.createOrResolveAccount(identity, "bad id", time)).rejects.toThrow();
+        await expect(
+          repository.findAccountId({ provider: "oidc", subject: "a\nb" }),
+        ).rejects.toThrow();
+        expect(await repository.findAccountId(identity)).toEqual({ status: "not_found" });
+      });
+      it.each(["queued", "running", "terminal"] as const)(
+        "claims an anonymous scan of its own scope in the %s lifecycle state",
+        async (state) => {
+          const origin = "https://a.example.com/";
+          await repository.createOrResolveAccount(identity, "account-1", time);
+          await repository.createJob(job("scan-1", undefined, scope, origin));
+          let claimToken: string | undefined;
+          if (state !== "queued") {
+            const claimed = await repository.claimNext(time, "worker");
+            if (!claimed) throw new Error("Missing claim");
+            claimToken = claimed.token;
+          }
+          if (state === "running")
+            await repository.updatePhase("scan-1", "worker", "collecting_evidence", time);
+          if (state === "terminal") {
+            for (const phase of ["collecting_evidence", "evaluating", "finalizing"] as const)
+              await repository.updatePhase("scan-1", "worker", phase, time);
+            const finalizing = await repository.findJob("scan-1");
+            if (!finalizing) throw new Error("Missing job");
+            expect(
+              await repository.completeJob(
+                "scan-1",
+                "worker",
+                originKeySha256(origin),
+                report(finalizing),
+                time,
+              ),
+            ).toMatchObject({ status: "updated" });
+          }
+          const before = await repository.findJob("scan-1");
+          expect(
+            await repository.claimAnonymousScan({
+              scanId: "scan-1",
+              clientScopeHash: scope,
+              accountId: "account-1",
+            }),
+          ).toEqual({ status: "claimed" });
+          const after = await repository.findJob("scan-1");
+          // Ownership is the only difference: request, state, phases, report and lease survive.
+          expect({ ...after, accountId: undefined }).toEqual({ ...before, accountId: undefined });
+          expect(after).toMatchObject({ accountId: "account-1", status: before?.status });
+          if (state === "running" && claimToken)
+            // An in-flight worker keeps its ownership: the claim never touches the lease.
+            expect(
+              await repository.renewLease("scan-1", claimToken, originKeySha256(origin)),
+            ).toMatchObject({ status: "updated" });
+        },
+      );
+      it("replays the same claim idempotently without touching the job", async () => {
+        await repository.createOrResolveAccount(identity, "account-1", time);
+        await repository.createJob(job("scan-1", "key-1", scope));
+        const claim = { scanId: "scan-1", clientScopeHash: scope, accountId: "account-1" };
+        expect(await repository.claimAnonymousScan(claim)).toEqual({ status: "claimed" });
+        const claimed = await repository.findJob("scan-1");
+        expect(await repository.claimAnonymousScan(claim)).toEqual({ status: "claimed" });
+        expect(await repository.claimAnonymousScan(claim)).toEqual({ status: "claimed" });
+        expect(await repository.findJob("scan-1")).toEqual(claimed);
+        // The claim never consumed or refunded a creation quota and never touched idempotency.
+        expect(await repository.findByIdempotencyKey(scope, "key-1")).toEqual(claimed);
+      });
+      it("answers not_found identically for a wrong scope, an unknown scan and no scope", async () => {
+        await repository.createOrResolveAccount(identity, "account-1", time);
+        await repository.createJob(job("scan-1", undefined, scope));
+        // A legacy unscoped row has no anonymous owner to transfer.
+        await repository.createJob(job("legacy-1"));
+        const before = await repository.findJob("scan-1");
+        for (const candidate of [
+          { scanId: "scan-1", clientScopeHash: otherScope, accountId: "account-1" },
+          { scanId: "absent", clientScopeHash: scope, accountId: "account-1" },
+          { scanId: "legacy-1", clientScopeHash: scope, accountId: "account-1" },
+        ])
+          expect(await repository.claimAnonymousScan(candidate)).toEqual({ status: "not_found" });
+        expect(await repository.findJob("scan-1")).toEqual(before);
+        expect((await repository.findJob("legacy-1"))?.accountId).toBeUndefined();
+      });
+      it("lets exactly one of two accounts win and allows no later transfer", async () => {
+        await repository.createOrResolveAccount(identity, "account-1", time);
+        await repository.createOrResolveAccount(
+          { provider: "oidc", subject: "subject-2" },
+          "account-2",
+          time,
+        );
+        await repository.createJob(job("scan-1", undefined, scope));
+        const outcomes = await Promise.all([
+          repository.claimAnonymousScan({
+            scanId: "scan-1",
+            clientScopeHash: scope,
+            accountId: "account-1",
+          }),
+          repository.claimAnonymousScan({
+            scanId: "scan-1",
+            clientScopeHash: scope,
+            accountId: "account-2",
+          }),
+        ]);
+        const winners = outcomes.filter((outcome) => outcome.status === "claimed");
+        expect(winners).toHaveLength(1);
+        expect(outcomes.filter((outcome) => outcome.status === "not_found")).toHaveLength(1);
+        const winner = outcomes[0]?.status === "claimed" ? "account-1" : "account-2";
+        const loser = winner === "account-1" ? "account-2" : "account-1";
+        expect(await repository.findJob("scan-1")).toMatchObject({ accountId: winner });
+        // The losing account never reaches the scan, not even by repeating the claim.
+        expect(
+          await repository.claimAnonymousScan({
+            scanId: "scan-1",
+            clientScopeHash: scope,
+            accountId: loser,
+          }),
+        ).toEqual({ status: "not_found" });
+        expect(await repository.findJob("scan-1")).toMatchObject({ accountId: winner });
+      });
+      it("refuses a claim for an unknown account and leaves the scan unclaimed", async () => {
+        await repository.createJob(job("scan-1", undefined, scope));
+        const before = await repository.findJob("scan-1");
+        await expect(
+          repository.claimAnonymousScan({
+            scanId: "scan-1",
+            clientScopeHash: scope,
+            accountId: "unknown-account",
+          }),
+        ).rejects.toThrow();
+        expect(await repository.findJob("scan-1")).toEqual(before);
+      });
+      it("rejects a malformed claim without changing anything", async () => {
+        await repository.createOrResolveAccount(identity, "account-1", time);
+        await repository.createJob(job("scan-1", undefined, scope));
+        const before = await repository.findJob("scan-1");
+        await expect(
+          repository.claimAnonymousScan({
+            scanId: "scan-1",
+            clientScopeHash: "not-a-hash",
+            accountId: "account-1",
+          }),
+        ).rejects.toThrow();
+        await expect(
+          repository.claimAnonymousScan({
+            scanId: "bad id",
+            clientScopeHash: scope,
+            accountId: "account-1",
+          }),
+        ).rejects.toThrow();
+        await expect(
+          repository.claimAnonymousScan({
+            scanId: "scan-1",
+            clientScopeHash: scope,
+            accountId: "bad id",
+          }),
+        ).rejects.toThrow();
+        expect(await repository.findJob("scan-1")).toEqual(before);
+      });
+      it("never persists the external pair or any identifier of it on the job", async () => {
+        await repository.createOrResolveAccount(identity, "account-1", time);
+        await repository.createJob(job("scan-1", undefined, scope));
+        await repository.claimAnonymousScan({
+          scanId: "scan-1",
+          clientScopeHash: scope,
+          accountId: "account-1",
+        });
+        const persisted = JSON.stringify(await repository.findJob("scan-1"));
+        expect(persisted).not.toContain(identity.provider);
+        expect(persisted).not.toContain(identity.subject);
+        expect(persisted).toContain("account-1");
       });
     });
   });

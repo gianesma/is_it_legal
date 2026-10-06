@@ -157,6 +157,104 @@ const worker = base
       });
   });
 
+/**
+ * A public origin: scheme and authority only, always absolute, never a wildcard. A trailing
+ * slash, a path, a query or a fragment is refused instead of being normalized silently.
+ */
+export function isPublicHttpOrigin(value: string): boolean {
+  if (value.includes("*")) return false;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "http:" || url.protocol === "https:") && url.origin === value;
+  } catch {
+    return false;
+  }
+}
+
+const authOriginList = z
+  .string()
+  .max(2048)
+  .transform((value) =>
+    value
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0),
+  )
+  .pipe(z.array(z.string().min(1).max(2048)).min(1).max(8));
+
+/**
+ * A secret strong enough for session signing: at least 32 characters and at least 8 distinct
+ * ones. Strength is a property of the value, so only the field is ever reported, never the value.
+ */
+function isStrongSecret(value: string): boolean {
+  return value.length >= 32 && new Set(value).size >= 8;
+}
+
+/**
+ * Passwordless authentication over email codes. Disabled unless AUTH_ENABLED is exactly "true",
+ * and never silently usable: an enabled configuration must name its secret, its public origin
+ * and its email provider, and production refuses the capturing provider that exists only so
+ * development and tests can run without a mailbox. Every limit has an explicit bounded default.
+ */
+const auth = base
+  .extend({
+    AUTH_ENABLED: scanApiEnabled,
+    AUTH_SECRET: z.string().min(32).max(512).optional(),
+    AUTH_PUBLIC_URL: z.string().min(1).max(2048).optional(),
+    AUTH_TRUSTED_ORIGINS: authOriginList.optional(),
+    AUTH_SESSION_TTL_SECONDS: quotaLimit(300, 31536000, 2592000),
+    AUTH_CODE_TTL_SECONDS: quotaLimit(60, 3600, 600),
+    AUTH_CODE_RESEND_COOLDOWN_SECONDS: quotaLimit(30, 3600, 60),
+    AUTH_CODE_MAX_ATTEMPTS: quotaLimit(3, 10, 5),
+    AUTH_RATE_LIMIT_WINDOW_SECONDS: quotaLimit(10, 3600, 60),
+    AUTH_RATE_LIMIT_MAX_REQUESTS: quotaLimit(1, 1000, 10),
+    AUTH_CODE_RECIPIENT_WINDOW_SECONDS: quotaLimit(60, 86400, 3600),
+    AUTH_CODE_RECIPIENT_MAX_PER_WINDOW: quotaLimit(1, 100, 5),
+    /** Only the capturing adapter exists in this increment; it never sends a real message. */
+    AUTH_EMAIL_PROVIDER: z.enum(["capture"]).optional(),
+  })
+  .superRefine((value, context) => {
+    if (!value.AUTH_ENABLED) return;
+    // Fail closed before any pool, port or sender exists: a missing or weak secret, a missing or
+    // insecure public origin and an unset email provider are all refused here.
+    if (value.AUTH_SECRET === undefined || !isStrongSecret(value.AUTH_SECRET))
+      context.addIssue({ code: "custom", path: ["AUTH_SECRET"], message: "Required" });
+    if (value.AUTH_PUBLIC_URL === undefined || !isPublicHttpOrigin(value.AUTH_PUBLIC_URL))
+      context.addIssue({ code: "custom", path: ["AUTH_PUBLIC_URL"], message: "Required" });
+    else if (value.NODE_ENV === "production" && !value.AUTH_PUBLIC_URL.startsWith("https://"))
+      context.addIssue({
+        code: "custom",
+        path: ["AUTH_PUBLIC_URL"],
+        message: "Production requires HTTPS",
+      });
+    for (const [index, origin] of (value.AUTH_TRUSTED_ORIGINS ?? []).entries()) {
+      if (!isPublicHttpOrigin(origin))
+        context.addIssue({
+          code: "custom",
+          path: ["AUTH_TRUSTED_ORIGINS", String(index)],
+          message: "Not a public HTTP origin",
+        });
+      else if (value.NODE_ENV === "production" && !origin.startsWith("https://"))
+        context.addIssue({
+          code: "custom",
+          path: ["AUTH_TRUSTED_ORIGINS", String(index)],
+          message: "Production requires HTTPS",
+        });
+    }
+    if (value.AUTH_EMAIL_PROVIDER === undefined)
+      context.addIssue({
+        code: "custom",
+        path: ["AUTH_EMAIL_PROVIDER"],
+        message: "Required",
+      });
+    if (value.NODE_ENV === "production" && value.AUTH_EMAIL_PROVIDER === "capture")
+      context.addIssue({
+        code: "custom",
+        path: ["AUTH_EMAIL_PROVIDER"],
+        message: "Not allowed in production",
+      });
+  });
+
 function parseEnv<T>(schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input);
   if (!result.success) {
@@ -215,6 +313,9 @@ const retention = base
 
 export function parseWebEnv(input: unknown) {
   return parseEnv(web, input);
+}
+export function parseAuthEnv(input: unknown) {
+  return parseEnv(auth, input);
 }
 export function parseRetentionEnv(input: unknown) {
   return parseEnv(retention, input);

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMemoryScanRepository, RepositoryUnavailableError } from "@site-compliance/database";
+import { publicScanError } from "@site-compliance/shared";
 import type { ObservedEvidence, ScanJob } from "@site-compliance/shared";
 import { evaluateScanEvidence } from "../index.js";
 import { evaluateConsentScanEvidence } from "../consent/index.js";
@@ -489,5 +490,226 @@ describe("asynchronous scan application", () => {
       error: { code: "internal_error" },
     });
     expect((await repository.findJob("job-1"))?.status).toBe("running");
+  });
+});
+
+const scope = "a".repeat(64);
+const otherScope = "b".repeat(64);
+const identity = { provider: "oidc", subject: "subject-1" };
+const anonymous = { kind: "anonymous", clientScopeHash: scope } as const;
+const otherAnonymous = { kind: "anonymous", clientScopeHash: otherScope } as const;
+const account = { kind: "account", accountId: "account-1" } as const;
+const otherAccount = { kind: "account", accountId: "account-2" } as const;
+
+/** Deterministic clock and identifiers: no real time or randomness in these suites. */
+function accountSetup() {
+  let ordinal = 0;
+  const repository = createMemoryScanRepository({ clock: () => Date.parse(time) });
+  const application = createScanApplication({
+    repository,
+    executor,
+    clock: () => time,
+    // Jobs and accounts draw from the same deterministic sequence, so no id is assumed.
+    id: () => `generated-${++ordinal}`,
+    claimToken: () => `claim-${++ordinal}`,
+  });
+  /** Submits one anonymous scan and returns its real identifier. */
+  const submitScoped = async () => {
+    const submitted = await application.submit({ ...request, clientScopeHash: scope });
+    if (!submitted.ok) throw new Error("Missing submission");
+    return submitted.value.job.id;
+  };
+  /** Resolves one account and returns its real identifier. */
+  const resolve = async (withIdentity: typeof identity = identity) => {
+    const resolved = await application.resolveAccount(withIdentity);
+    if (!resolved.ok) throw new Error("Missing account");
+    return resolved.value.accountId;
+  };
+  return { application, repository, submitScoped, resolve };
+}
+
+describe("provider-neutral account foundation", () => {
+  it("keeps anonymous access until the claim, then transfers it to the owning account", async () => {
+    const { application, submitScoped, resolve } = accountSetup();
+    const scanId = await submitScoped();
+    // Before the claim the anonymous scope reads its own job, exactly as before.
+    expect(await application.readForPrincipal(anonymous, scanId)).toMatchObject({
+      ok: true,
+      value: { id: scanId, status: "queued" },
+    });
+    const accountId = await resolve();
+    const owner = { kind: "account", accountId } as const;
+    expect(
+      await application.claimAnonymousScan({ scanId, clientScopeHash: scope, accountId }),
+    ).toEqual({ ok: true, value: { status: "claimed" } });
+    // The claiming scope loses anonymous access; the owning account keeps it.
+    expect(await application.readForPrincipal(anonymous, scanId)).toMatchObject({
+      ok: false,
+      error: { code: "not_found" },
+    });
+    expect(await application.read(scanId, scope)).toMatchObject({
+      ok: false,
+      error: { code: "not_found" },
+    });
+    expect(await application.readForPrincipal(owner, scanId)).toMatchObject({
+      ok: true,
+      value: { id: scanId, status: "queued", accountId },
+    });
+    // No other account ever reaches it.
+    expect(await application.readForPrincipal(otherAccount, scanId)).toMatchObject({
+      ok: false,
+      error: { code: "not_found" },
+    });
+  });
+  it("answers every denial with the same not_found and no other detail", async () => {
+    const { application, submitScoped } = accountSetup();
+    const scanId = await submitScoped();
+    const denials = await Promise.all([
+      application.readForPrincipal(otherAnonymous, scanId),
+      application.readForPrincipal(account, scanId),
+      application.readForPrincipal(otherAccount, scanId),
+      application.readForPrincipal(anonymous, "missing"),
+      // An unusable principal is never an account: it can only deny.
+      application.readForPrincipal({ kind: "account", accountId: "bad id" }, scanId),
+      application.readForPrincipal({ kind: "account" }, scanId),
+      application.readForPrincipal({ kind: "anonymous", clientScopeHash: "not-a-hash" }, scanId),
+      application.readForPrincipal(null, scanId),
+      // A scoped job stays invisible to the historical no-cookie caller.
+      application.read(scanId),
+    ]);
+    for (const denial of denials)
+      expect(denial).toEqual({
+        ok: false,
+        error: publicScanError("not_found", "waiting"),
+        fields: [],
+      });
+    // Only the malformed job identifier is reported as a field, and nothing else is.
+    expect(await application.readForPrincipal(account, "bad id")).toMatchObject({
+      ok: false,
+      error: { code: "invalid_input" },
+      fields: ["id"],
+    });
+  });
+  it("resolves an external identity idempotently without ever returning it", async () => {
+    const { application } = accountSetup();
+    const first = await application.resolveAccount(identity);
+    if (!first.ok) throw new Error("Missing account");
+    expect(first.value.status).toBe("created");
+    const replay = await application.resolveAccount({ ...identity });
+    expect(replay).toEqual({
+      ok: true,
+      value: { status: "existing", accountId: first.value.accountId },
+    });
+    expect(await application.findAccount(identity)).toEqual({
+      ok: true,
+      value: { status: "found", accountId: first.value.accountId },
+    });
+    expect(await application.findAccount({ provider: "oidc", subject: "absent" })).toEqual({
+      ok: true,
+      value: { status: "not_found" },
+    });
+    for (const invalid of [
+      { provider: "OIDC", subject: "subject-1" },
+      { provider: "oidc", subject: "with space" },
+      { provider: "oidc", subject: "subject-1", email: "a@b.test" },
+      {},
+      null,
+      "oidc",
+    ]) {
+      expect(await application.resolveAccount(invalid)).toMatchObject({
+        ok: false,
+        error: { code: "invalid_input" },
+      });
+      expect(await application.findAccount(invalid)).toMatchObject({
+        ok: false,
+        error: { code: "invalid_input" },
+      });
+    }
+    // Neither the identity nor anything derived from its values crosses the boundary.
+    for (const result of [first, replay, await application.findAccount(identity)]) {
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain(identity.provider);
+      expect(serialized).not.toContain(identity.subject);
+    }
+  });
+  it("claims idempotently and reports every other input as not_found", async () => {
+    const { application, repository, submitScoped, resolve } = accountSetup();
+    const scanId = await submitScoped();
+    const accountId = await resolve();
+    const rivalAccountId = await resolve({ provider: "oidc", subject: "subject-2" });
+    const claim = { scanId, clientScopeHash: scope, accountId };
+    expect(await application.claimAnonymousScan(claim)).toEqual({
+      ok: true,
+      value: { status: "claimed" },
+    });
+    const claimed = await repository.findJob(scanId);
+    expect(await application.claimAnonymousScan(claim)).toEqual({
+      ok: true,
+      value: { status: "claimed" },
+    });
+    expect(await repository.findJob(scanId)).toEqual(claimed);
+    for (const denied of [
+      { ...claim, clientScopeHash: otherScope },
+      { ...claim, scanId: "missing" },
+      // A real, different account can never take over an already claimed scan.
+      { ...claim, accountId: rivalAccountId },
+    ])
+      expect(await application.claimAnonymousScan(denied)).toEqual({
+        ok: true,
+        value: { status: "not_found" },
+      });
+    // A malformed scope reveals nothing; a malformed scan identifier is an input error.
+    expect(
+      await application.claimAnonymousScan({ ...claim, clientScopeHash: "not-a-hash" }),
+    ).toEqual({ ok: false, error: publicScanError("not_found", "waiting"), fields: [] });
+    expect(await application.claimAnonymousScan({ ...claim, scanId: "bad id" })).toMatchObject({
+      ok: false,
+      error: { code: "invalid_input" },
+      fields: ["id"],
+    });
+    expect(await application.claimAnonymousScan({ ...claim, accountId: "bad id" })).toEqual({
+      ok: false,
+      error: publicScanError("not_found", "waiting"),
+      fields: [],
+    });
+    expect(await repository.findJob(scanId)).toEqual(claimed);
+  });
+  it("sanitizes repository failures for every account operation", async () => {
+    const cause = new Error("postgresql://user:secret@private/db SELECT subject");
+    const operations = [
+      (application: ReturnType<typeof accountSetup>["application"]) =>
+        application.resolveAccount(identity),
+      (application: ReturnType<typeof accountSetup>["application"]) =>
+        application.findAccount(identity),
+      (application: ReturnType<typeof accountSetup>["application"]) =>
+        application.claimAnonymousScan({
+          scanId: "job-1",
+          clientScopeHash: scope,
+          accountId: "account-1",
+        }),
+    ];
+    for (const operation of operations)
+      for (const unavailable of [true, false]) {
+        const { application, repository } = accountSetup();
+        const failure = unavailable
+          ? new RepositoryUnavailableError(cause)
+          : new Error("Repository temporarily unavailable", { cause });
+        // Every account entry point fails closed with a fixed code, never with a cause.
+        for (const method of [
+          "createOrResolveAccount",
+          "findAccountId",
+          "claimAnonymousScan",
+        ] as const)
+          vi.spyOn(repository, method).mockRejectedValue(failure);
+        const result = await operation(application);
+        expect(result).toMatchObject({
+          ok: false,
+          error: {
+            code: unavailable ? "repository_unavailable" : "internal_error",
+            retryable: unavailable,
+          },
+        });
+        expect(JSON.stringify(result)).not.toMatch(/postgresql|secret|private|SELECT|stack|cause/);
+      }
   });
 });

@@ -8,6 +8,10 @@
       "types": "./dist/scan-api-v1.d.ts",
       "import": "./dist/scan-api-v1.js"
     },
+    "./auth-api-v1": {
+      "types": "./dist/auth-api-v1.d.ts",
+      "import": "./dist/auth-api-v1.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

@@ -6,8 +6,9 @@ suggerimenti e verifiche umane. Non fornisce consulenza o certificazione legale.
 
 La pagina iniziale funziona; l'URL non è inviato. Il worker valida la configurazione,
 accoda ed esegue un job con fixture locali sintetiche e termina. È disponibile un trasporto HTTP reale come libreria Node, con
-collector di trasporto e HTML statico a navigazione limitata. Nessun crawler completo, database attivo, account
-o collegamento pubblico alla scansione.
+collector di trasporto e HTML statico a navigazione limitata. Nessun crawler completo, nessuna scansione
+dall'interfaccia pubblica. La persistenza PostgreSQL e l'autenticazione senza password (disattivata
+per default, senza provider email reale) esistono come librerie e route server, non come interfaccia.
 
 ## Setup locale
 
@@ -36,18 +37,23 @@ e riportano solo i nomi dei campi, mai i valori.
 
 ## Comandi
 
-| Comando             | Funzione                                               |
-| ------------------- | ------------------------------------------------------ |
-| `pnpm dev`          | Compila i pacchetti richiesti e avvia solo Next.js     |
-| `pnpm build`        | Compila tutti i pacchetti, worker e web                |
-| `pnpm lint`         | ESLint condiviso e regole Next.js                      |
-| `pnpm typecheck`    | Controlli strict dei sette workspace, inclusi i test   |
-| `pnpm test`         | Vitest su sicurezza, environment, dominio e regole     |
-| `pnpm format`       | Formatta sorgenti, configurazioni e documenti          |
-| `pnpm format:check` | Verifica Prettier senza modifiche                      |
-| `pnpm worker:check` | Compila e avvia il worker, che stampa lo stato ed esce |
+| Comando                 | Funzione                                                           |
+| ----------------------- | ------------------------------------------------------------------ |
+| `pnpm dev`              | Compila i pacchetti richiesti e avvia solo Next.js                 |
+| `pnpm build`            | Compila tutti i pacchetti, worker e web                            |
+| `pnpm lint`             | ESLint condiviso e regole Next.js                                  |
+| `pnpm typecheck`        | Controlli strict dei sette workspace, inclusi i test               |
+| `pnpm test`             | Vitest su sicurezza, environment, dominio e regole                 |
+| `pnpm format`           | Formatta sorgenti, configurazioni e documenti                      |
+| `pnpm format:check`     | Verifica Prettier senza modifiche                                  |
+| `pnpm worker:check`     | Compila e valuta la fixture offline con l'entry dedicata, poi esce |
+| `pnpm test:database`    | Suite PostgreSQL reale del pacchetto database (opt-in)             |
+| `pnpm test:integration` | Suite PostgreSQL reale dell'autenticazione web (opt-in)            |
+| `pnpm check:all`        | `pnpm check` più le due suite reali e `pnpm worker:check`          |
 
-`pnpm check` esegue in sequenza formato, lint, typecheck, test e build.
+`pnpm check` esegue in sequenza formato, lint, typecheck, test e build. Le due
+suite con PostgreSQL reale non partono senza il database di test dedicato e
+vanno eseguite solo su di esso.
 
 I pacchetti esportano JavaScript e dichiarazioni da `dist`; Turbo ne rispetta le
 dipendenze. Dopo modifiche a un pacchetto condiviso durante `pnpm dev`, eseguire
@@ -159,6 +165,9 @@ timestamp fissi: stampa `local_fixture_evaluated_no_scan`, catalogo 1.0.0 e quat
 controlli tecnici storici. Aggiunge catalogo 1.1.0 e quattro valutazioni documentali
 UE/GB della fixture HTML di due pagine, con candidata privacy interna e form di contatto.
 Non scansiona example.com, non legge URL dalla CLI e non resta attivo.
+L'entry dedicata `check-entry.ts` non carica `.env` e non importa daemon, health,
+executor o PostgreSQL: né la directory di lavoro né le variabili daemon/rete
+dell'ambiente cambiano l'esito, che resta la stessa fixture con gli stessi default.
 La valutazione è riproducibile e non usa SDK, modelli o servizi AI.
 
 API pura dopo la raccolta, con job terminale `completed` o `partial`:
@@ -277,3 +286,16 @@ Docker/Compose e PostgreSQL locale non sono disponibili nell'ambiente di svilupp
 usato per questo incremento; nessun software di sistema è stato installato.
 Schema, avvio su un server già disponibile, ruoli, lease, limiti, separazione tra
 sviluppo/test/produzione e verifiche sono descritti in [docs/database.md](docs/database.md).
+
+## Autenticazione senza password
+
+Codice monouso via email e sessioni revocabili lato server, con Better Auth 1.7.7
+(versione esatta, plugin Email OTP ufficiale) sopra il pool PostgreSQL condiviso:
+nessun ORM, nessun pool per richiesta, nessuna migrazione automatica. È
+disattivata per default (`AUTH_ENABLED=false`): senza opt-in non esiste route,
+pool o sender. L'account interno resta opaco e l'email vive solo nel namespace di
+autenticazione, mai in `scan_jobs`, report o log. **Nessun provider email reale è
+configurato**: esiste solo l'adapter catturante dei test, e in produzione
+l'autenticazione non può essere attivata senza un sender reale. Variabili in
+`apps/web/.env.example`; architettura, dati personali, protezioni, limiti residui
+e runbook di revoca in [docs/authentication.md](docs/authentication.md).

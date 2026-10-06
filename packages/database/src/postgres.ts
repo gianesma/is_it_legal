@@ -1,10 +1,16 @@
+import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import {
+  accountIdSchema,
+  accountLookupSchema,
+  accountResolutionSchema,
   canonicalSubmissionKey,
   clientScopeHashSchema,
+  externalIdentitySchema,
   managedScanJobSchema,
   opaqueJobIdSchema,
   idempotencyKeySchema,
+  scanClaimOutcomeSchema,
   scanLeaseDurationSchema,
 } from "@site-compliance/shared";
 import type { ScanRepository, JobMutationResult } from "./index.js";
@@ -20,12 +26,16 @@ import type { Mutation } from "./transitions.js";
 import { originKeySha256, parseScanQuotaConfig, windowStartOf } from "./quotas.js";
 import type { ScanQuotaConfig } from "./quotas.js";
 export { createPostgresPool } from "./postgres-pool.js";
+export type { PostgresPool } from "./postgres-pool.js";
 export { runScanRetention } from "./retention.js";
 export type { ScanRetentionConfig, ScanRetentionOutcome } from "./retention.js";
 export { checkScanDatabaseReadiness } from "./readiness.js";
 
 /** Serializes scan creation across processes; the migration lock uses a different key. */
 const SCAN_CREATION_LOCK = 1935892851;
+
+/** Advisory-lock namespace for external identity resolution; distinct from every other key. */
+const ACCOUNT_IDENTITY_LOCK = 1935892852;
 
 /** Origin hash format, shared with the migration CHECK and the quota counters. */
 const ORIGIN_HASH_PATTERN = /^[0-9a-f]{64}$/;
@@ -75,6 +85,17 @@ const RELEASE_ORIGIN_SQL = `
       released_at = clock_timestamp(),
       next_allowed_at = clock_timestamp() + $2::integer * interval '1 millisecond'
   WHERE origin_hash = $1 AND owner_token = $3 AND expires_at > clock_timestamp()`;
+/** Identity resolution reads by primary key only; the pair is never selected back into a result. */
+const FIND_ACCOUNT_SQL = `
+  SELECT account_id FROM account_identities WHERE provider = $1 AND subject = $2`;
+/** The claim writes the ownership column alone: a row is claimable only while unclaimed. */
+const CLAIM_SCAN_SQL = `
+  UPDATE scan_jobs SET account_id = $3
+  WHERE id = $1 AND client_scope_hash = $2 AND account_id IS NULL
+  RETURNING *`;
+/** Replay check: the same scope already owned by the same account is idempotent. */
+const OWNED_SCAN_SQL = `
+  SELECT * FROM scan_jobs WHERE id = $1 AND client_scope_hash = $2 AND account_id = $3`;
 
 /** Conservative bounds only; an invalid origin-lease configuration always fails closed. */
 function parseOriginLeaseOptions(
@@ -431,6 +452,89 @@ export function createPostgresScanRepository(
     },
     async findReport(id) {
       return (await read("SELECT * FROM scan_jobs WHERE id = $1", id))?.report ?? null;
+    },
+    async createOrResolveAccount(identity, accountId, createdAt) {
+      const parsedAccountId = accountIdSchema.parse(accountId);
+      // Validation precedes any statement, so an invalid pair or timestamp never creates a row.
+      const { provider, subject } = externalIdentitySchema.parse(identity);
+      const created = managedScanJobSchema.shape.updatedAt.parse(createdAt);
+      return inTransaction(pool, async (client) => {
+        // The same pair always maps to the same 32-bit lock key, in every process; unrelated
+        // pairs only ever collide into harmless extra serialization. Without this, two racing
+        // resolutions could each create an account for one identity.
+        await client.query("SELECT pg_advisory_xact_lock($1::integer, $2::integer)", [
+          ACCOUNT_IDENTITY_LOCK,
+          createHash("sha256").update(`${provider}\n${subject}`, "utf8").digest().readInt32BE(0),
+        ]);
+        const existing = await client.query<{ account_id: unknown }>(FIND_ACCOUNT_SQL, [
+          provider,
+          subject,
+        ]);
+        if (existing.rows[0])
+          return accountResolutionSchema.parse({
+            status: "existing",
+            accountId: existing.rows[0].account_id,
+          });
+        await client.query("INSERT INTO accounts (id, created_at) VALUES ($1, $2::timestamptz)", [
+          parsedAccountId,
+          created,
+        ]);
+        const inserted = await client.query<{ account_id: unknown }>(
+          `INSERT INTO account_identities (provider, subject, account_id, created_at)
+           VALUES ($1, $2, $3, $4::timestamptz) RETURNING account_id`,
+          [provider, subject, parsedAccountId, created],
+        );
+        if (!inserted.rows[0]) throw new DatabaseOperationError();
+        return accountResolutionSchema.parse({
+          status: "created",
+          accountId: inserted.rows[0].account_id,
+        });
+      });
+    },
+    async findAccountId(identity) {
+      const { provider, subject } = externalIdentitySchema.parse(identity);
+      return inTransaction(pool, async (client) => {
+        const found = await client.query<{ account_id: unknown }>(FIND_ACCOUNT_SQL, [
+          provider,
+          subject,
+        ]);
+        return accountLookupSchema.parse(
+          found.rows[0]
+            ? { status: "found", accountId: found.rows[0].account_id }
+            : { status: "not_found" },
+        );
+      });
+    },
+    /**
+     * At READ COMMITTED the losing UPDATE waits for the winner and then re-evaluates its own
+     * predicate against the committed row, so exactly one account can associate an unclaimed job.
+     * A zero-row update falls back to the replay check, which is the only other way to observe
+     * `claimed`; every remaining case stays a not_found that reveals nothing about the job.
+     */
+    async claimAnonymousScan(claim) {
+      const id = opaqueJobIdSchema.parse(claim.scanId);
+      const scope = clientScopeHashSchema.parse(claim.clientScopeHash);
+      const accountId = accountIdSchema.parse(claim.accountId);
+      return inTransaction(pool, async (client) => {
+        const claimed = await client.query<Record<string, unknown>>(CLAIM_SCAN_SQL, [
+          id,
+          scope,
+          accountId,
+        ]);
+        if (claimed.rows[0]) {
+          // The claimed row must still decode: a row that cannot be read back is rolled back.
+          decodeJobRow(claimed.rows[0]);
+          return scanClaimOutcomeSchema.parse({ status: "claimed" });
+        }
+        const replayed = await client.query<Record<string, unknown>>(OWNED_SCAN_SQL, [
+          id,
+          scope,
+          accountId,
+        ]);
+        if (!replayed.rows[0]) return scanClaimOutcomeSchema.parse({ status: "not_found" });
+        decodeJobRow(replayed.rows[0]);
+        return scanClaimOutcomeSchema.parse({ status: "claimed" });
+      });
     },
   };
 }

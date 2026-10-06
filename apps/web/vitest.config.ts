@@ -5,7 +5,19 @@ export default defineConfig({
   // needs no React import of its own.
   esbuild: { jsx: "automatic" },
   test: {
-    // The end-to-end smoke test requires a real PostgreSQL instance and is opt-in only.
-    exclude: ["node_modules/**", ".next/**", "dist/**", "src/smoke/**", "browser-tests/**"],
+    // Well above the five-second default: the authentication suite builds the pinned library over
+    // the shared entry, and the parallel monorepo check compiles every package at the same time, so
+    // a correct test can take several seconds of wall clock. A real hang still fails the run.
+    testTimeout: 20_000,
+    // The end-to-end smoke test and the integration suite require a real PostgreSQL instance and
+    // are opt-in only; they run from their own configurations.
+    exclude: [
+      "node_modules/**",
+      ".next/**",
+      "dist/**",
+      "src/smoke/**",
+      "src/integration/**",
+      "browser-tests/**",
+    ],
   },
 });

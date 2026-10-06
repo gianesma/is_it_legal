@@ -1,10 +1,8 @@
 import { existsSync } from "node:fs";
 import { loadEnvFile } from "node:process";
-import { createStructuredLogger, parseWorkerEnv, PRODUCT_NAME } from "@site-compliance/shared";
+import { createStructuredLogger, parseWorkerEnv } from "@site-compliance/shared";
 import type { StructuredLogger } from "@site-compliance/shared";
-import { DEFAULT_SCAN_LIMITS } from "@site-compliance/scanner-core";
-import { evaluateLocalFixture } from "./fixture.js";
-import { runLocalQueueFixture } from "./run-once.js";
+import { buildOfflineFixtureReport } from "./fixture-report.js";
 import { runWorkerDaemon } from "./daemon.js";
 import { createWorkerHealthController, startWorkerHealthServer } from "./health.js";
 
@@ -51,38 +49,14 @@ if (env.WORKER_RUN_DAEMON || env.SCAN_REPOSITORY === "postgresql") {
     }
   }
 } else {
-  const fixture = evaluateLocalFixture();
-  const queueFixture = await runLocalQueueFixture();
-  const htmlFixture = queueFixture.job.report;
-  if (!htmlFixture) throw new Error("Offline report unavailable");
-
-  // Deliberately no queue polling, network client, authentication, database connection
-  // or listening socket: the health server exists only on the daemon branch above.
+  // Same offline path as the hermetic worker:check entrypoint, but reporting the
+  // configuration this invocation actually validated from its own environment.
   console.info(
-    JSON.stringify({
-      application: PRODUCT_NAME,
-      process: "worker",
-      status: "local_fixture_evaluated_no_scan",
-      catalogVersion: fixture.evaluationRun?.catalogVersion,
-      fixtureSummary: fixture.evaluationRun?.summary,
-      queueFixture: {
-        status: queueFixture.job.status,
-        phase: queueFixture.job.phase,
-        attempt: queueFixture.job.attempt,
-        emptyQueue: queueFixture.emptyQueue,
-      },
-      htmlFixture: {
-        catalogVersion: htmlFixture.evaluationRun?.catalogVersion,
-        evaluations: htmlFixture.evaluations
-          .filter((item) => /^(document|consent|business|contact-form)\./.test(item.ruleId))
-          .map((item) => ({ ruleId: item.ruleId, outcome: item.outcome })),
-        evaluationSummary: htmlFixture.evaluationRun?.summary,
-        evidenceCount: htmlFixture.evidence.length,
-        summary: htmlFixture.evidence.find((item) => item.data.recordType === "scan")?.data,
-      },
-      concurrency: env.WORKER_CONCURRENCY,
-      requestsPerMinute: env.SCAN_REQUESTS_PER_MINUTE,
-      limits: DEFAULT_SCAN_LIMITS,
-    }),
+    JSON.stringify(
+      await buildOfflineFixtureReport({
+        concurrency: env.WORKER_CONCURRENCY,
+        requestsPerMinute: env.SCAN_REQUESTS_PER_MINUTE,
+      }),
+    ),
   );
 }

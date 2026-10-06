@@ -49,6 +49,7 @@ export function decodeJobRow(input: unknown): ManagedScanJob {
       ...(input.finished_at != null ? { finishedAt: timestamp(input.finished_at) } : {}),
       ...(input.idempotency_key != null ? { idempotencyKey: input.idempotency_key } : {}),
       ...(input.client_scope_hash != null ? { clientScopeHash: input.client_scope_hash } : {}),
+      ...(input.account_id != null ? { accountId: input.account_id } : {}),
       ...(input.report != null ? { report: input.report } : {}),
       ...(input.public_error != null ? { error: input.public_error } : {}),
     });

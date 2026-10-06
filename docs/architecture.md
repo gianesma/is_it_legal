@@ -622,8 +622,9 @@ completo. Catalogo predefinito 1.1.0, selezionabile 1.0.0, fissato prima della c
 Idempotenza: chiave opzionale del chiamante; stessa chiave e richiesta canonica
 (incluso catalogo) restituiscono lo stesso job, anche terminale. Una richiesta
 diversa produce conflitto. Senza chiave ogni invio è nuovo, anche a URL identico.
-L'ambito attuale è l'intera istanza repository: nessun utente/tenant o account.
-Prima di un'API pubblica servirà una policy di ambito, autorizzazione e retention.
+La chiave resta globale nella singola istanza repository: l'ambito client
+(`clientScopeHash`) governa lettura e proprietà, non la deduplica. Prima di
+un'API pubblica servirà comunque una policy di retention e di autorizzazione.
 
 La porta ScanRepository preesistente è evoluta, non duplicata. Il vecchio updateJob
 generico, mai usato da adapter, è sostituito da claim/updatePhase/completeJob/failJob;
@@ -657,6 +658,72 @@ proteggono stati, ownership e fasi. Le migrazioni ordinate sono atomiche sotto
 advisory lock, con checksum immutabili. Entrambi gli adapter condividono transizioni
 pure e test comportamentali. Dettagli e limiti in [database.md](database.md).
 Web/API restano separati da collector e rete. Nessuna AI nel runtime.
+
+### Account provider-neutral e proprietà delle scansioni
+
+La fondazione provider-neutral di account e proprietà è arrivata con un incremento
+dedicato: nessun pagamento o entitlement commerciale, nessun attributo del
+provider. L'autenticazione è stata aggiunta sopra questa fondazione come
+adapter, in un incremento successivo (vedi "Autenticazione senza password").
+
+`shared/account.ts` definisce l'identificatore interno opaco, l'identità esterna
+`(provider, subject)` e gli esiti strutturati e sanificati di creazione,
+risoluzione e claim. L'account è interno: si memorizza soltanto l'identificatore
+generato dall'applicazione, mai email, password, codici OTP o profili Paddle.
+L'identità esterna è un fatto di risoluzione, non un attributo del job.
+
+`shared/scan-ownership.ts` definisce il **principal discriminato** — anonimo con
+`clientScopeHash`, oppure account con `accountId` — e la **singola** funzione di
+policy `canAccessScan(principal, ownership)`. Un anonimo raggiunge esattamente il
+proprio ambito purché il job non sia posseduto; un account raggiunge solo i job
+che possiede. La decisione di proprietà è centralizzata qui: le superfici future
+(report, PDF, JSON, prompt AI, dashboard account) chiameranno
+`application.readForPrincipal(principal, id)` invece di confrontare identificatori
+per conto proprio, così la regola non viene duplicata né divergente. L'esito di
+un diniego è sempre lo stesso `not_found`, senza distinguere "non esiste" da
+"non tuo".
+
+`createScanApplication` espone `readForPrincipal`, `resolveAccount`, `findAccount`
+e `claimAnonymousScan`; `read(id, clientScopeHash?)` resta il percorso HTTP attuale
+e non cambia comportamento. La claim sposta la proprietà di una scansione anonima
+verso un account: è atomica, idempotente, non modifica richiesta, stato, fase,
+report, lease, chiave idempotente o quota, è valida in ogni stato del ciclo di vita
+e non ammette trasferimenti successivi tra account. Dopo la claim l'accesso anonimo
+è negato e resta l'account proprietario. Ambito sbagliato, job inesistente e
+account diverso producono tutti lo stesso `not_found`, quindi la claim non è un
+oracolo di esistenza.
+
+**Limite dichiarato**: il principal non compare in nessun header HTTP e nessun
+header viene interpretato come identità. L'unico produttore di principal account è
+l'adapter di autenticazione descritto sotto; ogni altra superficie resta anonima.
+Provider e subject non compaiono in log, errori pubblici o report.
+
+### Autenticazione senza password
+
+L'autenticazione è un adapter sopra la fondazione, non una seconda nozione di
+identità. La libreria fissata (Better Auth 1.7.7, plugin Email OTP ufficiale) è
+confinata in `apps/web/src/lib/auth`: produce un identificatore di utente stabile
+e apre sessioni revocabili lato server, sul pool PostgreSQL condiviso e senza
+alcun ORM. Il resto del sistema non la vede.
+
+Il ponte è `resolveAccount({ provider: "email-code", subject })`, risolto **dopo**
+la prima verifica riuscita e non prima: una richiesta di codice non crea né
+l'utente della libreria né l'account interno. La risoluzione è quella già
+esistente, quindi due verifiche concorrenti della stessa identità producono un
+solo account, e nessuna proprietà di scansione usa email, provider o subject come
+chiave. Le tre nozioni restano separate: identificatore della libreria, identità
+`(provider, subject)`, `accounts.id` opaco.
+
+Le route pubbliche sono cinque (richiesta codice, verifica, lettura sessione,
+logout, claim) e vivono sotto `/api/v1/auth` più la claim esistente. Il token di
+sessione viaggia solo nel cookie `HttpOnly` e non compare mai in un corpo JSON;
+l'origine è obbligatoria su ogni mutazione; le risposte di richiesta e verifica
+sono indistinguibili tra indirizzo nuovo, esistente e invio fallito. L'invio è una
+porta (`sendAuthenticationCode`) con il solo adapter catturante per i test:
+nessun provider reale, nessuna email inviata. Configurazione disattivata per
+default e validata prima di aprire pool, socket o sender. Dettagli, dati personali
+conservati, protezioni, limiti residui e runbook di revoca in
+[authentication.md](authentication.md).
 
 ### Semantica terminale e copertura tecnica
 
