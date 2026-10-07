@@ -9,6 +9,8 @@
  * cause chain and never a stack, because a stack can carry a value captured at construction time.
  */
 
+import type { AuthenticationEmailFailure } from "./email-sender";
+
 export type AuthLogLevel = "debug" | "info" | "warn" | "error";
 
 /** A single sanitized line: the level and a message that has already been redacted. */
@@ -69,6 +71,37 @@ export function sanitizeLogRecord(
     level,
     message: (rendered.length === 0 ? base : `${base} ${rendered.join(" ")}`).slice(0, 2000),
   };
+}
+
+/** The closed event name of a delivery attempt. It is the only event this layer emits itself. */
+export const AUTH_EMAIL_DELIVERY_EVENT = "auth.email.delivery";
+
+export interface AuthEmailDeliveryRecord {
+  readonly outcome: "sent" | "failed";
+  /** The internal failure code, or `none` when the message left this process. */
+  readonly code: AuthenticationEmailFailure | "none";
+  readonly durationMs: number;
+}
+
+/**
+ * One line per delivery attempt, and the only place an outcome is written down. Every field is a
+ * value this layer produced — a closed event name, a closed outcome, a code from a union and a
+ * duration — so the line carries no address, no code, no subject, no body, no credential, no
+ * provider answer and no idempotency key by construction, not by redaction.
+ *
+ * The shape is chosen so that the redactor leaves the line exactly as written. Fields are
+ * separated by a colon, never by an equals sign: a `name=value` pair whose value runs to eight
+ * characters or more is indistinguishable from a cookie and is replaced wholesale. The duration is
+ * in seconds with three decimals and clamped, because a run of four to ten digits is
+ * indistinguishable from an OTP. `log.test.ts` holds every code and a range of durations against
+ * both patterns.
+ */
+export function logEmailDelivery(sink: AuthLogSink, record: AuthEmailDeliveryRecord): void {
+  const seconds = (Math.min(Math.max(Math.round(record.durationMs), 0), 999_999) / 1000).toFixed(3);
+  sink({
+    level: record.outcome === "sent" ? "info" : "warn",
+    message: `${AUTH_EMAIL_DELIVERY_EVENT} outcome:${record.outcome} code:${record.code} duration:${seconds}s`,
+  });
 }
 
 /**

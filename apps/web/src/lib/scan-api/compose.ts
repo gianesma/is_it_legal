@@ -22,6 +22,11 @@ export interface ScanApiAccountSurface {
 export interface ScanApiPoolEntry {
   application: ScanApiApplication;
   /**
+   * The one repository of the process, on the same pool. The checkout composition reads its
+   * purchase attempts and its notifications through this instance and never builds a second one.
+   */
+  repository: ScanRepository;
+  /**
    * The single shared pool of the process. The authentication composition hands it to its own
    * adapter and never opens a second one, so a request can never create a connection of its own.
    */
@@ -166,8 +171,10 @@ export function createRealScanApiEntry(env: () => unknown): () => Promise<ScanAp
       return {
         application: {
           submit: (input) => application.submit(input),
-          read: (id, clientScopeHash) => application.read(id, clientScopeHash),
+          readStatus: (principal, id) => application.readStatus(principal, id),
+          readReport: (principal, id) => application.readReport(principal, id),
         },
+        repository,
         pool,
         accounts: {
           resolveAccount: (identity) => application.resolveAccount(identity),
@@ -193,6 +200,29 @@ export function createRealScanApiEntry(env: () => unknown): () => Promise<ScanAp
 export interface ScanApiGateDeps {
   env(): unknown;
   loadApplication(): Promise<ScanApiApplication | null>;
+  /** The verified account of a request, or null. Tests inject it; production composes it lazily. */
+  resolveAccountId(headers: Headers): Promise<string | null>;
+}
+
+/**
+ * The account seam every authenticated surface shares, composed at most once per process. The
+ * modules are imported dynamically so no route pulls the authentication graph into its own, and
+ * with authentication disabled nothing of that layer is imported at all: the resolver answers null
+ * after reading one boolean. There is exactly one implementation, so the checkout route and the
+ * scan reads can never disagree about who a request is.
+ */
+export function createLazyAccountResolver(): (headers: Headers) => Promise<string | null> {
+  let resolveAccount: ((headers: Headers) => Promise<string | null>) | undefined;
+  return async (headers: Headers): Promise<string | null> => {
+    if (!resolveAccount) {
+      const [{ createAuthGate }, { createAccountResolver }] = await Promise.all([
+        import("../auth/composition"),
+        import("../auth/session-account"),
+      ]);
+      resolveAccount = createAccountResolver(createAuthGate());
+    }
+    return resolveAccount(headers);
+  };
 }
 
 export function createScanApiGate(deps: Partial<ScanApiGateDeps> = {}): ScanApiGate {
@@ -203,8 +233,10 @@ export function createScanApiGate(deps: Partial<ScanApiGateDeps> = {}): ScanApiG
       env: readEnv,
       createEntry: createRealScanApiEntry(readEnv),
     }).loadApplication;
+  const resolveAccountId = deps.resolveAccountId ?? createLazyAccountResolver();
   return {
     isEnabled: () => parseWebEnv(readEnv()).SCAN_API_ENABLED,
     loadApplication,
+    resolveAccountId,
   };
 }

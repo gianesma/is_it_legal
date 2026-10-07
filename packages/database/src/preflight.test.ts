@@ -123,6 +123,51 @@ describe("environment preflight", () => {
     expect(details(cooldownOff, "worker")).toContain("SCAN_ORIGIN_COOLDOWN_MS");
   });
 
+  it("refuses production authentication without a real provider", () => {
+    const disabled = runEnvironmentPreflight({});
+    expect(statusMap(disabled).get("auth")).toBe("ok");
+    expect(details(disabled, "auth")).toContain("nessun requisito email");
+
+    const sending = {
+      NODE_ENV: "production",
+      AUTH_ENABLED: "true",
+      AUTH_SECRET: "9f2c7a41d6b03e58a7c14f9d2b60e83a7c14f9d2b60e83a5",
+      AUTH_PUBLIC_URL: "https://app.example.com",
+      AUTH_EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "re_1f8c0d5b7a2e49386fb1c07d5a2e4",
+      AUTH_EMAIL_FROM: "no-reply@example.com",
+    };
+    expect(statusMap(runEnvironmentPreflight(sending)).get("auth")).toBe("ok");
+
+    // The same deployment with no provider: refused in production, and flagged as a
+    // configuration that answers but never delivers anywhere else.
+    const silentProduction = runEnvironmentPreflight({
+      ...sending,
+      AUTH_EMAIL_PROVIDER: "none",
+    });
+    expect(statusMap(silentProduction).get("auth")).toBe("fail");
+    expect(details(silentProduction, "auth")).toContain("AUTH_EMAIL_PROVIDER");
+
+    const silentLocal = runEnvironmentPreflight({
+      ...sending,
+      NODE_ENV: "development",
+      AUTH_EMAIL_PROVIDER: "none",
+    });
+    expect(statusMap(silentLocal).get("auth")).toBe("warn");
+    expect(details(silentLocal, "auth")).toContain("no_provider");
+
+    // A provider without its credential or its sender is refused the same way.
+    for (const missing of ["RESEND_API_KEY", "AUTH_EMAIL_FROM"] as const) {
+      const incomplete: Record<string, string> = { ...sending };
+      delete incomplete[missing];
+      const areas = runEnvironmentPreflight(incomplete);
+      expect(statusMap(areas).get("auth"), missing).toBe("fail");
+      expect(details(areas, "auth"), missing).toContain(missing);
+    }
+    // Nothing of the credential reaches the printed lines.
+    expect(JSON.stringify(runEnvironmentPreflight(sending))).not.toContain(sending.RESEND_API_KEY);
+  });
+
   it("never prints values or credentials, only field names", () => {
     const secret = "postgresql://user:supersecretpw@localhost:5432/site_compliance_scanner";
     const areas = runEnvironmentPreflight({

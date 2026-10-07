@@ -2,7 +2,11 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { scanResourceV1Schema } from "@site-compliance/shared/scan-api-v1";
+import { managedScanJobSchema, projectReportPreview } from "@site-compliance/shared";
+import { scanResourceV1Schema, scanStatusV1Schema } from "@site-compliance/shared/scan-api-v1";
+import type { ScanResourceV1, ScanStatusV1 } from "@site-compliance/shared/scan-api-v1";
+import { AUTH_API_VERSION } from "@site-compliance/shared/auth-api-v1";
+import { NO_CHECKOUT_CAPABILITY } from "@site-compliance/shared";
 import HomePage from "../../app/page";
 import { ScanPageClient } from "./scan-page-client";
 import { ReportView } from "./report-presenter";
@@ -15,7 +19,9 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }), notFound: missi
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-const terminal = buildPreviewResource();
+const fixture = buildPreviewResource();
+if (fixture.status !== "partial" && fixture.status !== "completed") throw new Error("fixture");
+const terminal: Extract<ScanResourceV1, { status: "completed" | "partial" }> = fixture;
 const running = scanResourceV1Schema.parse({
   apiVersion: terminal.apiVersion,
   id: terminal.id,
@@ -29,11 +35,47 @@ const running = scanResourceV1Schema.parse({
   phase: "collecting_evidence",
   attempt: 1,
 });
+
+/**
+ * The terminal payload of `GET /api/v1/scans/{id}`: the free projection, built with the same
+ * shared function the server uses, and never the stored report. `commercial` is the only variable
+ * the page is allowed to branch on, so this is also how the unlocked path is expressed.
+ */
+type TerminalStatus = Extract<ScanStatusV1, { status: "completed" | "partial" }>;
+function terminalStatus(commercial: "locked" | "unlocked"): TerminalStatus {
+  const report = terminal.report!;
+  const job = managedScanJobSchema.parse({
+    ...report.job,
+    phase: "completed",
+    catalogVersion: terminal.catalogVersion,
+    updatedAt: terminal.updatedAt,
+    attempt: 1,
+    report,
+  });
+  return scanStatusV1Schema.parse({
+    apiVersion: terminal.apiVersion,
+    id: terminal.id,
+    url: terminal.url,
+    operatorCountry: terminal.operatorCountry,
+    targetMarkets: terminal.targetMarkets,
+    catalogVersion: terminal.catalogVersion,
+    createdAt: terminal.createdAt,
+    updatedAt: terminal.updatedAt,
+    status: terminal.status,
+    phase: "completed",
+    attempt: 1,
+    preview: projectReportPreview(job, commercial),
+  }) as TerminalStatus;
+}
 function button(text: string) {
   const found = [...container.querySelectorAll("button")].find((node) => node.textContent === text);
   if (!found) throw new Error(`Button missing: ${text}`);
   return found;
 }
+/** The server-resolved commercial capability of this build: a payment is never possible. */
+const checkout = NO_CHECKOUT_CAPABILITY;
+/** The session route's answer, in the shape the published contract parses. */
+const anonymousSession = () => Response.json({ apiVersion: AUTH_API_VERSION, status: "anonymous" });
 async function mount(element: React.ReactNode) {
   await act(async () => {
     root.render(element);
@@ -93,35 +135,66 @@ describe("dedicated scan flow", () => {
 
   it("loads directly and follows running to terminal, then reloads the same job", async () => {
     vi.useFakeTimers();
-    const fetchFn = vi
-      .fn()
-      .mockResolvedValueOnce(Response.json(running))
-      .mockImplementation(() => Promise.resolve(Response.json(terminal)));
+    const status = terminalStatus("locked");
+    let polls = 0;
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const href = String(input);
+      if (href === "/api/v1/auth/session") return anonymousSession();
+      polls += 1;
+      return Response.json(polls === 1 ? running : status);
+    });
     vi.stubGlobal("fetch", fetchFn);
-    await mount(<ScanPageClient scanId={terminal.id} />);
+    await mount(<ScanPageClient scanId={terminal.id} checkout={checkout} />);
     expect(container.textContent).toContain("Passaggio corrente");
     expect(container.textContent).toContain(new URL(terminal.url).hostname);
     expect(container.querySelector(".nb-report")).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(800);
     });
-    expect(container.textContent).toContain("Report completo");
+    // The terminal polling payload is the free projection: the page shows it, and the complete
+    // report — which is not in this response — is never requested for a locked caller.
+    expect(container.textContent).toContain(status.preview.message);
+    expect(container.textContent).toContain("PROIEZIONE GRATUITA DEL REPORT");
+    expect(container.querySelector(".nb-report")).toBeNull();
     await act(async () => {
       root.unmount();
     });
     root = createRoot(container);
-    await mount(<ScanPageClient scanId={terminal.id} />);
-    expect(container.textContent).toContain("Report completo");
+    await mount(<ScanPageClient scanId={terminal.id} checkout={checkout} />);
+    await act(async () => {});
+    expect(container.textContent).toContain("PROIEZIONE GRATUITA DEL REPORT");
+    // The whole page makes reads only — the status of the same job and the state of the session.
+    // Nothing here can create a scan, and nothing is ever sent as a mutation.
+    const reads = new Set([`/api/v1/scans/${terminal.id}`, "/api/v1/auth/session"]);
     for (const call of fetchFn.mock.calls) {
-      expect(call[0]).toBe(`/api/v1/scans/${terminal.id}`);
+      expect(reads.has(String(call[0]))).toBe(true);
       expect(call[1]?.method).not.toBe("POST");
     }
+  });
+
+  it("asks for the complete report the moment the free projection declares it unlocked", async () => {
+    const status = terminalStatus("unlocked");
+    const calls: string[] = [];
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const href = String(input);
+      calls.push(href);
+      return href.endsWith("/report") ? Response.json(terminal) : Response.json(status);
+    });
+    vi.stubGlobal("fetch", fetchFn);
+    await mount(<ScanPageClient scanId={terminal.id} checkout={checkout} />);
+    await act(async () => {});
+    // Two calls, in this order, and only because the caller was already declared unlocked: the
+    // complete resource never travels on the polling route, and a caller who already holds the
+    // report is never asked for an address or for a claim.
+    expect(calls).toEqual([`/api/v1/scans/${terminal.id}`, `/api/v1/scans/${terminal.id}/report`]);
+    expect(container.querySelector(".nb-report")).not.toBeNull();
+    expect(container.textContent).not.toContain("Sblocca il report completo");
   });
 
   it("uses the same 404 view for absent scope, other scope and missing job", async () => {
     for (const scanId of [terminal.id, "other-scope", "missing-job"]) {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
-      await mount(<ScanPageClient key={scanId} scanId={scanId} />);
+      await mount(<ScanPageClient key={scanId} scanId={scanId} checkout={checkout} />);
       expect(missing).toHaveBeenCalled();
       expect(container.querySelector(".nb-report")).toBeNull();
     }
@@ -131,7 +204,7 @@ describe("dedicated scan flow", () => {
     vi.useFakeTimers();
     const fetchFn = vi.fn().mockImplementation(() => Promise.resolve(Response.json(running)));
     vi.stubGlobal("fetch", fetchFn);
-    await mount(<ScanPageClient scanId={terminal.id} />);
+    await mount(<ScanPageClient scanId={terminal.id} checkout={checkout} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(125_000);
     });

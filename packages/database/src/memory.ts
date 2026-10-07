@@ -2,17 +2,45 @@ import {
   accountIdSchema,
   accountLookupSchema,
   accountResolutionSchema,
+  checkoutAttemptSecondsSchema,
+  checkoutIntentErrorCodeSchema,
+  checkoutIntentIdSchema,
+  checkoutIntentProviderSchema,
+  checkoutIntentSchema,
+  checkoutInstantSchema,
+  entitlementGrantResultSchema,
+  entitlementGrantSchema,
+  entitlementIdSchema,
+  entitlementProductCodeSchema,
+  entitlementRevokeResultSchema,
   externalIdentitySchema,
   managedScanJobSchema,
   canonicalSubmissionKey,
   clientScopeHashSchema,
   opaqueJobIdSchema,
   idempotencyKeySchema,
+  paddleStoredEventSchema,
+  paddleTransactionIdSchema,
+  paddleWebhookResultCodeSchema,
+  reportEntitlementSchema,
   scanClaimOutcomeSchema,
   scanLeaseDurationSchema,
+  SELLABLE_SCAN_STATUSES,
 } from "@site-compliance/shared";
-import type { ManagedScanJob } from "@site-compliance/shared";
-import type { ScanRepository, JobMutationResult } from "./index.js";
+import type {
+  CheckoutIntent,
+  CheckoutIntentStatus,
+  ManagedScanJob,
+  PaddleWebhookResultCode,
+  ReportEntitlement,
+} from "@site-compliance/shared";
+import type {
+  CheckoutCompletionResult,
+  CheckoutEvent,
+  CheckoutIntentOpenResult,
+  ScanRepository,
+  JobMutationResult,
+} from "./index.js";
 import { transition } from "./transitions.js";
 import type { Mutation } from "./transitions.js";
 import { originKeySha256, parseScanQuotaConfig, windowStartOf } from "./quotas.js";
@@ -49,6 +77,49 @@ interface OriginLeaseRecord {
   releasedAt?: number | undefined;
   nextAllowedAt: number;
 }
+/**
+ * Stored entitlements keep the two written states and the raw timestamps; `expired` is resolved
+ * against the injected clock on every read, exactly as the PostgreSQL adapter resolves it against
+ * `clock_timestamp()`, so both adapters expose the same three observable states.
+ */
+/**
+ * Stored purchase attempts, in the same shape and with the same life as the PostgreSQL rows: the
+ * two adapters must agree on every transition, so the contract suite can run against either.
+ */
+interface StoredCheckoutIntent {
+  id: string;
+  accountId: string;
+  scanId: string;
+  productCode: string;
+  provider: "paddle";
+  status: CheckoutIntentStatus;
+  providerTransactionId: string | null;
+  errorCode: "provider_rejected" | "ambiguous_creation" | null;
+  createdAt: number;
+  updatedAt: number;
+  expiresAt: number;
+}
+
+/** One recorded notification: its outcome, and nothing that came out of its body. */
+interface StoredCheckoutEvent {
+  status: "processed" | "ignored";
+  code: PaddleWebhookResultCode;
+}
+
+interface StoredEntitlement {
+  id: string;
+  accountId: string;
+  scanId: string;
+  productCode: string;
+  status: "active" | "revoked";
+  grantedAt: number;
+  expiresAt: number | null;
+  revokedAt: number | null;
+  provider: string;
+  externalReference: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
 
 /** Atomic only within this instance/event loop; clock injection keeps lease tests offline. */
 export function createMemoryScanRepository(
@@ -70,6 +141,74 @@ export function createMemoryScanRepository(
   const accounts = new Map<string, { createdAt: string }>();
   /** Keyed by the validated pair only; the identity itself is never stored, returned or logged. */
   const identities = new Map<string, string>();
+  const entitlements = new Map<string, StoredEntitlement>();
+  const entitlementGrants = new Map<string, string>();
+  const entitlementReferences = new Map<string, string>();
+  const checkoutIntents = new Map<string, StoredCheckoutIntent>();
+  /** One attempt per account, scan and product: the same uniqueness the partial-free index keeps. */
+  const checkoutIntentSlots = new Map<string, string>();
+  /** One attempt per provider transaction, so two attempts can never claim one payment. */
+  const checkoutIntentTransactions = new Map<string, string>();
+  const checkoutEvents = new Map<string, StoredCheckoutEvent>();
+  const intentSlotKey = (accountId: string, scanId: string, productCode: string) =>
+    `${accountId}\n${scanId}\n${productCode}`;
+  const eventKey = (provider: string, eventId: string) => `${provider}\n${eventId}`;
+  function decodeIntent(record: StoredCheckoutIntent): CheckoutIntent {
+    return checkoutIntentSchema.parse({
+      ...record,
+      createdAt: new Date(record.createdAt).toISOString(),
+      updatedAt: new Date(record.updatedAt).toISOString(),
+      expiresAt: new Date(record.expiresAt).toISOString(),
+    });
+  }
+  /**
+   * The decision for an attempt that already exists, mirroring the PostgreSQL adapter exactly.
+   * Nothing that could hold a provider transaction is ever re-entered: a closed window is the only
+   * state that is taken over, and an authorization that ran out of time becomes ambiguous.
+   */
+  function resolveIntent(record: StoredCheckoutIntent): CheckoutIntentOpenResult {
+    if (record.status === "ready" || record.status === "completed")
+      return { status: "reusable", intent: decodeIntent(record) };
+    const live = record.expiresAt > clock();
+    if (record.status === "pending" || record.status === "creating") {
+      if (live) return { status: "in_progress" };
+      if (record.status === "pending") return { status: "reserved", intent: decodeIntent(record) };
+      record.status = "failed";
+      record.errorCode = "ambiguous_creation";
+      record.updatedAt = clock();
+      return { status: "ambiguous", intent: decodeIntent(record) };
+    }
+    if (record.status === "failed" && record.errorCode === "ambiguous_creation")
+      return { status: "ambiguous", intent: decodeIntent(record) };
+    return { status: "reserved", intent: decodeIntent(record) };
+  }
+  const grantKey = (accountId: string, scanId: string, productCode: string) =>
+    `${accountId}\n${scanId}\n${productCode}`;
+  const referenceKey = (provider: string, externalReference: string) =>
+    `${provider}\n${externalReference}`;
+  /** The third state is derived here, never stored, and always against the injected clock. */
+  function decodeEntitlement(record: StoredEntitlement): ReportEntitlement {
+    const now = clock();
+    return reportEntitlementSchema.parse({
+      id: record.id,
+      accountId: record.accountId,
+      scanId: record.scanId,
+      productCode: record.productCode,
+      state:
+        record.status === "revoked"
+          ? "revoked"
+          : record.expiresAt !== null && record.expiresAt <= now
+            ? "expired"
+            : "active",
+      grantedAt: new Date(record.grantedAt).toISOString(),
+      expiresAt: record.expiresAt === null ? null : new Date(record.expiresAt).toISOString(),
+      revokedAt: record.revokedAt === null ? null : new Date(record.revokedAt).toISOString(),
+      provider: record.provider,
+      externalReference: record.externalReference,
+      createdAt: new Date(record.createdAt).toISOString(),
+      updatedAt: new Date(record.updatedAt).toISOString(),
+    });
+  }
   const counterKey = (scope: string, windowStart: number, key: string) =>
     `${scope}\n${windowStart}\n${key}`;
   /** Validates the pair and rebuilds the key from the parsed values, never from raw input. */
@@ -336,6 +475,275 @@ export function createMemoryScanRepository(
       if (unclaimed && record && scoped)
         jobs.set(id, { ...record, job: managedScanJobSchema.parse({ ...scoped, accountId }) });
       return structuredClone(scanClaimOutcomeSchema.parse({ status: "claimed" }));
+    },
+    async grantEntitlement(entitlementId, input) {
+      const id = entitlementIdSchema.parse(entitlementId);
+      const grant = entitlementGrantSchema.parse(input);
+      const reference = grant.externalReference ?? null;
+      const grantedAt = clock();
+      const expiresAt = grant.expiresAt === undefined ? null : Date.parse(grant.expiresAt);
+      if (expiresAt !== null && expiresAt <= grantedAt)
+        throw new Error("Invalid repository operation");
+      // Ownership is read before anything is written: a missing scan and somebody else's scan are
+      // the same answer, so the existence of a foreign scan is never enumerable.
+      const job = jobs.get(grant.scanId)?.job;
+      if (!job || job.accountId !== grant.accountId || !accounts.has(grant.accountId))
+        return structuredClone(entitlementGrantResultSchema.parse({ status: "not_found" }));
+      if (reference !== null) {
+        const clashId = entitlementReferences.get(referenceKey(grant.provider, reference));
+        const clash = clashId === undefined ? undefined : entitlements.get(clashId);
+        if (clash)
+          return structuredClone(
+            clash.accountId === grant.accountId &&
+              clash.scanId === grant.scanId &&
+              clash.productCode === grant.productCode
+              ? entitlementGrantResultSchema.parse({
+                  status: "existing",
+                  entitlement: decodeEntitlement(clash),
+                })
+              : entitlementGrantResultSchema.parse({ status: "conflict" }),
+          );
+      }
+      const existingId = entitlementGrants.get(
+        grantKey(grant.accountId, grant.scanId, grant.productCode),
+      );
+      const existing = existingId === undefined ? undefined : entitlements.get(existingId);
+      if (existing)
+        return structuredClone(
+          entitlementGrantResultSchema.parse({
+            status: "existing",
+            entitlement: decodeEntitlement(existing),
+          }),
+        );
+      const record: StoredEntitlement = {
+        id,
+        accountId: grant.accountId,
+        scanId: grant.scanId,
+        productCode: grant.productCode,
+        status: "active",
+        grantedAt,
+        expiresAt,
+        revokedAt: null,
+        provider: grant.provider,
+        externalReference: reference,
+        createdAt: grantedAt,
+        updatedAt: grantedAt,
+      };
+      entitlements.set(id, record);
+      entitlementGrants.set(grantKey(grant.accountId, grant.scanId, grant.productCode), id);
+      if (reference !== null)
+        entitlementReferences.set(referenceKey(grant.provider, reference), id);
+      return structuredClone(
+        entitlementGrantResultSchema.parse({
+          status: "granted",
+          entitlement: decodeEntitlement(record),
+        }),
+      );
+    },
+    async findEntitlement(accountId, scanId, productCode) {
+      const account = accountIdSchema.parse(accountId);
+      const scan = opaqueJobIdSchema.parse(scanId);
+      const product = entitlementProductCodeSchema.parse(productCode);
+      const foundId = entitlementGrants.get(grantKey(account, scan, product));
+      const found = foundId === undefined ? undefined : entitlements.get(foundId);
+      return found ? structuredClone(decodeEntitlement(found)) : null;
+    },
+    async revokeEntitlement(entitlementId) {
+      const id = entitlementIdSchema.parse(entitlementId);
+      const record = entitlements.get(id);
+      if (!record)
+        return structuredClone(entitlementRevokeResultSchema.parse({ status: "not_found" }));
+      // Already revoked is idempotent and changes nothing; nothing can make a row active again.
+      if (record.status === "active") {
+        const now = clock();
+        record.status = "revoked";
+        record.revokedAt = now;
+        record.updatedAt = Math.max(record.updatedAt, now);
+      }
+      return structuredClone(
+        entitlementRevokeResultSchema.parse({
+          status: "revoked",
+          entitlement: decodeEntitlement(record),
+        }),
+      );
+    },
+    async openCheckoutIntent(draft) {
+      const id = checkoutIntentIdSchema.parse(draft.id);
+      const accountId = accountIdSchema.parse(draft.accountId);
+      const scanId = opaqueJobIdSchema.parse(draft.scanId);
+      const productCode = entitlementProductCodeSchema.parse(draft.productCode);
+      const provider = checkoutIntentProviderSchema.parse(draft.provider);
+      const attemptSeconds = checkoutAttemptSecondsSchema.parse(draft.attemptSeconds);
+      const job = jobs.get(scanId)?.job;
+      if (!job || job.accountId !== accountId) return { status: "not_found" };
+      if (!SELLABLE_SCAN_STATUSES.includes(job.status)) return { status: "not_sellable" };
+      const slot = checkoutIntentSlots.get(intentSlotKey(accountId, scanId, productCode));
+      const existing = slot === undefined ? undefined : checkoutIntents.get(slot);
+      if (existing) return structuredClone(resolveIntent(existing));
+      const now = clock();
+      const record: StoredCheckoutIntent = {
+        id,
+        accountId,
+        scanId,
+        productCode,
+        provider,
+        status: "pending",
+        providerTransactionId: null,
+        errorCode: null,
+        createdAt: now,
+        updatedAt: now,
+        expiresAt: now + attemptSeconds * 1000,
+      };
+      checkoutIntents.set(id, record);
+      checkoutIntentSlots.set(intentSlotKey(accountId, scanId, productCode), id);
+      return { status: "reserved", intent: decodeIntent(record) };
+    },
+    async authorizeCheckoutIntent(id, attemptSeconds) {
+      const intentId = checkoutIntentIdSchema.parse(id);
+      const seconds = checkoutAttemptSecondsSchema.parse(attemptSeconds);
+      const record = checkoutIntents.get(intentId);
+      if (!record) return { status: "not_found" };
+      const reentrant =
+        record.status === "pending" ||
+        record.status === "expired" ||
+        (record.status === "failed" && record.errorCode === "provider_rejected");
+      if (!reentrant) return { status: "invalid_state" };
+      const now = clock();
+      record.status = "creating";
+      record.errorCode = null;
+      record.updatedAt = now;
+      record.expiresAt = now + seconds * 1000;
+      return { status: "updated", intent: decodeIntent(record) };
+    },
+    async recordCheckoutIntentReady(id, providerTransactionId) {
+      const intentId = checkoutIntentIdSchema.parse(id);
+      const transactionId = paddleTransactionIdSchema.parse(providerTransactionId);
+      const record = checkoutIntents.get(intentId);
+      if (!record) return { status: "not_found" };
+      // The unique index on the stored transaction: one payment can never be claimed twice.
+      const claimed = checkoutIntentTransactions.get(referenceKey(record.provider, transactionId));
+      if (record.status !== "creating" || (claimed !== undefined && claimed !== intentId))
+        return { status: "invalid_state" };
+      record.status = "ready";
+      record.providerTransactionId = transactionId;
+      record.updatedAt = clock();
+      checkoutIntentTransactions.set(referenceKey(record.provider, transactionId), intentId);
+      return { status: "updated", intent: decodeIntent(record) };
+    },
+    async failCheckoutIntent(id, code) {
+      const intentId = checkoutIntentIdSchema.parse(id);
+      const errorCode = checkoutIntentErrorCodeSchema.parse(code);
+      const record = checkoutIntents.get(intentId);
+      if (!record) return { status: "not_found" };
+      if (record.status !== "creating") return { status: "invalid_state" };
+      record.status = "failed";
+      record.errorCode = errorCode;
+      record.updatedAt = clock();
+      return { status: "updated", intent: decodeIntent(record) };
+    },
+    async recordCheckoutNotification(event: CheckoutEvent, code: PaddleWebhookResultCode) {
+      const stored = paddleStoredEventSchema.parse(event);
+      const result = paddleWebhookResultCodeSchema.parse(code);
+      const key = eventKey(stored.provider, stored.eventId);
+      if (checkoutEvents.has(key)) return { status: "duplicate" };
+      checkoutEvents.set(key, { status: "ignored", code: result });
+      return { status: "recorded" };
+    },
+    async completeCheckoutFromWebhook(request) {
+      const stored = paddleStoredEventSchema.parse(request.event);
+      const transactionId = paddleTransactionIdSchema.parse(request.transactionId);
+      const intentId = checkoutIntentIdSchema.parse(request.intentId);
+      const productCode = entitlementProductCodeSchema.parse(request.productCode);
+      const entitlementId = entitlementIdSchema.parse(request.entitlementId);
+      const expiresAt =
+        request.expiresAt === undefined || request.expiresAt === null
+          ? null
+          : Date.parse(checkoutInstantSchema.parse(request.expiresAt));
+      if (expiresAt !== null && expiresAt <= Date.now())
+        throw new Error("Invalid repository operation");
+      const verdict =
+        request.verdict.status === "grantable"
+          ? ({ status: "grantable" } as const)
+          : {
+              status: "rejected" as const,
+              code: paddleWebhookResultCodeSchema.parse(request.verdict.code),
+            };
+      const key = eventKey(stored.provider, stored.eventId);
+      const seen = checkoutEvents.get(key);
+      if (seen) return { status: "duplicate", code: seen.code };
+      const settle = (code: PaddleWebhookResultCode): CheckoutCompletionResult => {
+        checkoutEvents.set(key, { status: "ignored", code });
+        return { status: "ignored", code };
+      };
+      if (verdict.status === "rejected") return settle(verdict.code);
+      const record = checkoutIntents.get(intentId);
+      if (!record) {
+        const held = checkoutIntentTransactions.get(referenceKey(stored.provider, transactionId));
+        return settle(held === undefined ? "unknown_transaction" : "intent_conflict");
+      }
+      if (record.provider !== stored.provider) return settle("intent_conflict");
+      if (record.providerTransactionId === null) {
+        // Nothing was stored for this attempt yet: while it may still be recording an answer the
+        // event is not recorded either, so the provider's retry starts from a clean slate.
+        return record.expiresAt > clock()
+          ? { status: "deferred", code: "intent_not_grantable" }
+          : settle("intent_not_grantable");
+      }
+      if (record.providerTransactionId !== transactionId) return settle("intent_conflict");
+      if (record.productCode !== productCode) return settle("product_mismatch");
+      // Ownership is re-read from the scan itself, never from what the attempt remembers.
+      const job = jobs.get(record.scanId)?.job;
+      if (!job || job.accountId !== record.accountId) return settle("product_mismatch");
+      const byReference = entitlementReferences.get(referenceKey(stored.provider, transactionId));
+      const referenced = byReference === undefined ? undefined : entitlements.get(byReference);
+      const existingId = entitlementGrants.get(
+        grantKey(record.accountId, record.scanId, record.productCode),
+      );
+      const existing =
+        referenced ?? (existingId === undefined ? undefined : entitlements.get(existingId));
+      let entitlement: ReportEntitlement;
+      let granted = false;
+      if (existing) {
+        if (
+          existing.accountId !== record.accountId ||
+          existing.scanId !== record.scanId ||
+          existing.productCode !== record.productCode
+        )
+          return settle("intent_conflict");
+        entitlement = decodeEntitlement(existing);
+      } else {
+        const now = clock();
+        const created: StoredEntitlement = {
+          id: entitlementId,
+          accountId: record.accountId,
+          scanId: record.scanId,
+          productCode: record.productCode,
+          status: "active",
+          grantedAt: now,
+          expiresAt,
+          revokedAt: null,
+          provider: stored.provider,
+          externalReference: transactionId,
+          createdAt: now,
+          updatedAt: now,
+        };
+        entitlements.set(entitlementId, created);
+        entitlementGrants.set(
+          grantKey(record.accountId, record.scanId, record.productCode),
+          entitlementId,
+        );
+        entitlementReferences.set(referenceKey(stored.provider, transactionId), entitlementId);
+        entitlement = decodeEntitlement(created);
+        granted = true;
+      }
+      const code: PaddleWebhookResultCode = granted ? "granted" : "already_granted";
+      // The attempt is finished by the entitlement, never the other way round.
+      record.status = "completed";
+      record.updatedAt = clock();
+      checkoutEvents.set(key, { status: "processed", code });
+      return granted
+        ? { status: "granted", entitlement }
+        : { status: "already_granted", entitlement };
     },
   };
 }

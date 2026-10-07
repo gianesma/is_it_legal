@@ -1,6 +1,11 @@
 import { opaqueJobIdSchema } from "@site-compliance/shared";
-import { scanProblemV1Schema, scanResourceV1Schema } from "@site-compliance/shared/scan-api-v1";
-import type { ScanResourceV1 } from "@site-compliance/shared/scan-api-v1";
+import {
+  reportLockedV1Schema,
+  scanProblemV1Schema,
+  scanResourceV1Schema,
+  scanStatusV1Schema,
+} from "@site-compliance/shared/scan-api-v1";
+import type { ScanResourceV1, ScanStatusV1 } from "@site-compliance/shared/scan-api-v1";
 import type { TargetMarketSelection } from "./countries";
 import { toTargetMarkets } from "./countries";
 
@@ -66,21 +71,71 @@ export async function submitScan(
   return { kind: "unavailable", status: response.status };
 }
 
-/** GET /api/v1/scans/{id}: the resource for 200, null for 404, an error for anything else. */
-export async function readScan(
+/**
+ * GET /api/v1/scans/{id}: the status projection for 200, null for 404, an error otherwise.
+ * A terminal scan carries the free preview and never the complete report, which is a different
+ * route and a different call: this is what every visitor is allowed to poll.
+ */
+export async function readScanStatus(
   scanId: string,
   options: { signal?: AbortSignal; fetchFn?: typeof fetch } = {},
-): Promise<ScanResourceV1 | null> {
+): Promise<ScanStatusV1 | null> {
   const fetchFn = options.fetchFn ?? fetch;
   const response = await fetchFn(`/api/v1/scans/${encodeURIComponent(scanId)}`, {
     headers: { Accept: "application/json" },
     signal: options.signal ?? null,
   });
   if (response.status === 200) {
-    const parsed = scanResourceV1Schema.safeParse(await response.json());
+    const parsed = scanStatusV1Schema.safeParse(await response.json());
     if (parsed.success) return parsed.data;
     throw new Error("scan_resource_invalid");
   }
   if (response.status === 404) return null;
   throw new Error("scan_unavailable");
+}
+
+/**
+ * The complete report, which the browser may only obtain unlocked. Every refusal is a distinct
+ * value so the page can present the free preview, ask for a session or report an outage without
+ * ever holding a partially unlocked report. Only the 200 branch carries report content.
+ */
+export type ReadReportResult =
+  | { kind: "unlocked"; resource: ScanResourceV1 }
+  | {
+      kind: "locked";
+      productCode: string;
+      price: { currency: string; minorUnits: number; display: string };
+    }
+  | { kind: "authentication_required" }
+  | { kind: "not_found" }
+  | { kind: "unavailable"; status: number };
+
+export async function readReport(
+  scanId: string,
+  options: { signal?: AbortSignal; fetchFn?: typeof fetch } = {},
+): Promise<ReadReportResult> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const response = await fetchFn(`/api/v1/scans/${encodeURIComponent(scanId)}/report`, {
+    headers: { Accept: "application/json" },
+    signal: options.signal ?? null,
+  });
+  if (response.status === 200) {
+    const parsed = scanResourceV1Schema.safeParse(await response.json());
+    if (parsed.success) return { kind: "unlocked", resource: parsed.data };
+    throw new Error("scan_resource_invalid");
+  }
+  if (response.status === 404) return { kind: "not_found" };
+  if (response.status === 401) return { kind: "authentication_required" };
+  if (response.status === 402) {
+    const locked = reportLockedV1Schema.safeParse(await response.json().catch(() => null));
+    // An unreadable refusal is still a refusal: it never becomes access.
+    if (locked.success)
+      return {
+        kind: "locked",
+        productCode: locked.data.productCode,
+        price: locked.data.price,
+      };
+    return { kind: "unavailable", status: 402 };
+  }
+  return { kind: "unavailable", status: response.status };
 }

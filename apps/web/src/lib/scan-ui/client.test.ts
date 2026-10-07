@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { scanResourceV1Schema } from "@site-compliance/shared/scan-api-v1";
-import { readScan, submitScan } from "./client";
+import { scanResourceV1Schema, scanStatusV1Schema } from "@site-compliance/shared/scan-api-v1";
+import { readReport, readScanStatus, submitScan } from "./client";
 import type { SubmitScanInput } from "./client";
 
 const input: SubmitScanInput = {
@@ -23,7 +23,7 @@ function problemResponse(code: string, status: number, detail: string, title: st
   );
 }
 
-const queuedResource = scanResourceV1Schema.parse({
+const queuedResource = scanStatusV1Schema.parse({
   apiVersion: "v1",
   id: "scan-1",
   url: "https://example.com/",
@@ -129,10 +129,10 @@ describe("submitScan", () => {
   });
 });
 
-describe("readScan", () => {
+describe("readScanStatus", () => {
   it("returns the validated resource for 200", async () => {
     const fetchFn = vi.fn(async () => jsonResponse(queuedResource, 200));
-    expect(await readScan("scan-1", { fetchFn })).toEqual(queuedResource);
+    expect(await readScanStatus("scan-1", { fetchFn })).toEqual(queuedResource);
   });
 
   it("returns null for 404", async () => {
@@ -149,16 +149,107 @@ describe("readScan", () => {
         404,
       ),
     );
-    expect(await readScan("missing", { fetchFn })).toBeNull();
+    expect(await readScanStatus("missing", { fetchFn })).toBeNull();
   });
 
   it("throws on an invalid 200 payload", async () => {
     const fetchFn = vi.fn(async () => jsonResponse({ invalid: true }, 200));
-    await expect(readScan("scan-1", { fetchFn })).rejects.toThrow("scan_resource_invalid");
+    await expect(readScanStatus("scan-1", { fetchFn })).rejects.toThrow("scan_resource_invalid");
   });
 
   it("throws on unexpected statuses", async () => {
     const fetchFn = vi.fn(async () => jsonResponse({}, 500));
-    await expect(readScan("scan-1", { fetchFn })).rejects.toThrow("scan_unavailable");
+    await expect(readScanStatus("scan-1", { fetchFn })).rejects.toThrow("scan_unavailable");
+  });
+});
+
+describe("readReport", () => {
+  const scanResource = scanResourceV1Schema.parse({
+    ...queuedResource,
+    // A historical catalog version: it needs no evaluation metadata, so the fixture stays the
+    // smallest complete report the public contract accepts.
+    catalogVersion: "1.0.0",
+    status: "completed",
+    phase: "completed",
+    attempt: 1,
+    report: {
+      schemaVersion: "1.0.0",
+      job: {
+        id: "scan-1",
+        request: {
+          url: "https://example.com/",
+          operatorCountry: "IT",
+          targetMarkets: [{ kind: "country", countryCode: "GB" }],
+        },
+        status: "completed",
+        createdAt: "2026-09-20T09:00:00.000Z",
+        startedAt: "2026-09-20T09:00:00.000Z",
+        finishedAt: "2026-09-20T09:00:00.000Z",
+      },
+      generatedAt: "2026-09-20T09:00:00.000Z",
+      evidence: [],
+      rules: [],
+      evaluations: [],
+      findings: [],
+      limitations: ["Synthetic client fixture"],
+      disclaimer:
+        "Audit informativo: non costituisce consulenza legale né certificazione di conformità.",
+    },
+  });
+
+  it("asks the dedicated report route and returns the complete resource for 200", async () => {
+    const calls: string[] = [];
+    const fetchFn = vi.fn(async (url: RequestInfo | URL) => {
+      calls.push(String(url));
+      return jsonResponse(scanResource, 200);
+    });
+    expect(await readReport("scan-1", { fetchFn })).toEqual({
+      kind: "unlocked",
+      resource: scanResource,
+    });
+    expect(calls).toEqual(["/api/v1/scans/scan-1/report"]);
+  });
+
+  it("maps the 402 refusal to the declared product and price, never to access", async () => {
+    const fetchFn = vi.fn(async () =>
+      jsonResponse(
+        {
+          apiVersion: "v1",
+          code: "report_locked",
+          status: 402,
+          productCode: "full_report_single_v1",
+          price: { currency: "EUR", minorUnits: 890, display: "€8,90" },
+        },
+        402,
+      ),
+    );
+    const result = await readReport("scan-1", { fetchFn });
+    expect(result).toEqual({
+      kind: "locked",
+      productCode: "full_report_single_v1",
+      price: { currency: "EUR", minorUnits: 890, display: "€8,90" },
+    });
+    // A refusal carries no report field of any kind: the only report payload is the 200 branch.
+    expect(result).not.toHaveProperty("resource");
+  });
+
+  it("treats an unreadable refusal as a refusal, and every other status as unavailable", async () => {
+    expect(
+      await readReport("scan-1", { fetchFn: vi.fn(async () => jsonResponse({}, 402)) }),
+    ).toEqual({ kind: "unavailable", status: 402 });
+    expect(
+      await readReport("scan-1", { fetchFn: vi.fn(async () => jsonResponse({}, 401)) }),
+    ).toEqual({ kind: "authentication_required" });
+    expect(
+      await readReport("scan-1", { fetchFn: vi.fn(async () => jsonResponse({}, 404)) }),
+    ).toEqual({ kind: "not_found" });
+    expect(
+      await readReport("scan-1", { fetchFn: vi.fn(async () => jsonResponse({}, 503)) }),
+    ).toEqual({ kind: "unavailable", status: 503 });
+  });
+
+  it("throws on an invalid 200 payload instead of presenting a partial report", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ invalid: true }, 200));
+    await expect(readReport("scan-1", { fetchFn })).rejects.toThrow("scan_resource_invalid");
   });
 });

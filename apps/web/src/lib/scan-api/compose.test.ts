@@ -49,10 +49,13 @@ function makeEntryFactory(overrides: { failures?: number; delayMs?: number } = {
     return {
       application: {
         submit: (input: unknown) => application.submit(input),
-        read: (id: unknown, clientScopeHash: string) => application.read(id, clientScopeHash),
+        readStatus: (principal, id) => application.readStatus(principal, id),
+        readReport: (principal, id) => application.readReport(principal, id),
       },
       // The shared pool is part of the entry: this fake one is never connected to anything.
       pool: {} as ScanApiPoolEntry["pool"],
+      // The same repository the application serves from, so a checkout would read the same state.
+      repository,
       accounts: {
         resolveAccount: (identity: unknown) => application.resolveAccount(identity),
         claimAnonymousScan: (input: unknown) => application.claimAnonymousScan(input),

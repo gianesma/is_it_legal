@@ -66,7 +66,7 @@ async function startHttpServer(
       if (req.method === "POST" && url.pathname === "/api/v1/scans")
         response = await handlers.create(request);
       else if (req.method === "GET" && url.pathname.startsWith("/api/v1/scans/"))
-        response = await handlers.read(
+        response = await handlers.readStatus(
           request,
           decodeURIComponent(url.pathname.slice("/api/v1/scans/".length)),
         );
@@ -103,7 +103,8 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<number | n
 
 interface TerminalResource {
   status?: string;
-  report?: { evidence?: { data?: unknown }[] };
+  /** The free projection a terminal scan carries: this route never returns the report. */
+  preview?: { destination?: string | null; totalChecks?: number; commercial?: string };
 }
 
 async function pollUntilTerminal(
@@ -181,7 +182,13 @@ describe.skipIf(!hasTestDatabase)("end-to-end smoke: UI contract, worker and Pos
         },
       });
       const handlers = createScanApiHandlers(
-        { isEnabled: () => true, loadApplication: composition.loadApplication },
+        {
+          isEnabled: () => true,
+          loadApplication: composition.loadApplication,
+          // No session exists in this offline smoke run: every caller is the anonymous scope of
+          // its cookie, exactly as the real gate resolves it when authentication is not involved.
+          resolveAccountId: async () => null,
+        },
         { secureCookie: () => false },
       );
       const http = await startHttpServer(handlers);
@@ -297,11 +304,13 @@ describe.skipIf(!hasTestDatabase)("end-to-end smoke: UI contract, worker and Pos
     expect(terminal.status).toBe(200);
     const resource = terminal.body;
     expect(["completed", "partial"]).toContain(resource.status);
-    expect(resource.report).toBeTruthy();
-    for (const evidence of resource.report?.evidence ?? [])
-      expect(Object.keys(evidence.data ?? {})).toHaveLength(0);
+    // The polling contract carries the free preview, and nothing else: the complete report has its
+    // own gated route and never appears in this answer.
+    expect(resource.preview).toBeTruthy();
+    expect(Object.hasOwn(resource, "report")).toBe(false);
 
     const responseText = JSON.stringify(terminal.body);
+    expect(responseText).not.toContain('"report"');
     expect(responseText).not.toMatch(internalPatterns);
     expect(responseText).not.toContain(cookieToken);
     expect(responseText).not.toContain(

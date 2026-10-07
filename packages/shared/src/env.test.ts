@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { parseDatabaseEnv, parseRetentionEnv, parseWebEnv, parseWorkerEnv } from "./env.js";
+import {
+  isPlainEmailAddress,
+  parseAuthEnv,
+  parseDatabaseEnv,
+  parseRetentionEnv,
+  parseWebEnv,
+  parseWorkerEnv,
+} from "./env.js";
 
 describe("environment boundaries", () => {
   it("runs without secrets or database", () => {
@@ -240,19 +247,135 @@ describe("environment boundaries", () => {
     expect(retention.SCAN_RETENTION_ENABLED).toBe(false);
     expect(retention.SCAN_RETENTION_DRY_RUN).toBe(false);
     expect(retention).toMatchObject({
-      SCAN_RETENTION_COMPLETED_DAYS: 30,
+      SCAN_RETENTION_UNPAID_REPORT_DAYS: 7,
       SCAN_RETENTION_FAILED_DAYS: 7,
+      SCAN_RETENTION_ENTITLEMENT_DAYS: 365,
       SCAN_RETENTION_QUOTA_WINDOW_SECONDS: 3600,
       SCAN_RETENTION_QUOTA_MARGIN_SECONDS: 3600,
       SCAN_RETENTION_BATCH_SIZE: 100,
       SCAN_RETENTION_MAX_BATCHES: 10,
     });
     for (const invalid of [
-      { DATABASE_URL: "postgresql://localhost:5432/scanner", SCAN_RETENTION_COMPLETED_DAYS: "0" },
+      {
+        DATABASE_URL: "postgresql://localhost:5432/scanner",
+        SCAN_RETENTION_UNPAID_REPORT_DAYS: "0",
+      },
+      { DATABASE_URL: "postgresql://localhost:5432/scanner", SCAN_RETENTION_FAILED_DAYS: "3651" },
       { DATABASE_URL: "postgresql://localhost:5432/scanner", SCAN_RETENTION_BATCH_SIZE: "1001" },
       { DATABASE_URL: "postgresql://localhost:5432/scanner", SCAN_RETENTION_MAX_BATCHES: "101" },
       { SCAN_RETENTION_ENABLED: "true" },
     ])
       expect(() => parseRetentionEnv(invalid)).toThrow();
+  });
+  it("locks the 7-day free window and never reads the superseded 30-day variable", () => {
+    // The commercial policy sets the free window to exactly 7 days. A stale
+    // SCAN_RETENTION_COMPLETED_DAYS must not be able to restore the old 30: the name is no
+    // longer part of the schema, so it is stripped instead of parsed and there is no second
+    // setting that could contradict SCAN_RETENTION_UNPAID_REPORT_DAYS.
+    const retention = parseRetentionEnv({
+      DATABASE_URL: "postgresql://localhost:5432/scanner",
+      SCAN_RETENTION_COMPLETED_DAYS: "30",
+    });
+    expect(retention).not.toHaveProperty("SCAN_RETENTION_COMPLETED_DAYS");
+    expect(retention.SCAN_RETENTION_UNPAID_REPORT_DAYS).toBe(7);
+  });
+});
+
+const AUTH_SECRET = "1f8c0d5b7a2e49386fb1c07d5a2e49386fb1c07d";
+const AUTH_BASE = {
+  AUTH_ENABLED: "true",
+  AUTH_SECRET,
+  AUTH_PUBLIC_URL: "https://app.example.com",
+  AUTH_EMAIL_PROVIDER: "none",
+} as const;
+
+describe("authentication email configuration", () => {
+  it("accepts exactly two providers and refuses every other name", () => {
+    expect(parseAuthEnv({ ...AUTH_BASE, AUTH_EMAIL_PROVIDER: "none" }).AUTH_EMAIL_PROVIDER).toBe(
+      "none",
+    );
+    // `capture` was the name of the test-only adapter; it is no longer a value this schema knows,
+    // so no environment can select it — not in production and not anywhere else.
+    for (const provider of ["capture", "smtp", "console", "RESEND", ""]) {
+      expect(() => parseAuthEnv({ ...AUTH_BASE, AUTH_EMAIL_PROVIDER: provider })).toThrow(
+        /^Invalid environment fields: AUTH_EMAIL_PROVIDER$/,
+      );
+    }
+  });
+
+  it("requires the credential and the sender of the provider that sends", () => {
+    const sending = { ...AUTH_BASE, AUTH_EMAIL_PROVIDER: "resend" };
+    expect(() => parseAuthEnv(sending)).toThrow(
+      /^Invalid environment fields: RESEND_API_KEY, AUTH_EMAIL_FROM$/,
+    );
+    expect(() =>
+      parseAuthEnv({ ...sending, RESEND_API_KEY: "re_1f8c0d5b7a2e49386fb1c07d5a2e4" }),
+    ).toThrow(/^Invalid environment fields: AUTH_EMAIL_FROM$/);
+    const parsed = parseAuthEnv({
+      ...sending,
+      RESEND_API_KEY: "re_1f8c0d5b7a2e49386fb1c07d5a2e4",
+      AUTH_EMAIL_FROM: "no-reply@example.com",
+    });
+    expect(parsed.RESEND_API_KEY).toBe("re_1f8c0d5b7a2e49386fb1c07d5a2e4");
+    expect(parsed.AUTH_EMAIL_FROM).toBe("no-reply@example.com");
+  });
+
+  it("validates a sender that is present and never lets one carry a header of its own", () => {
+    for (const sender of [
+      "no-reply",
+      "no-reply@localhost",
+      "@example.com",
+      "no-reply@",
+      "no-reply@example.com\r\nBcc: other@example.com",
+      "no-reply@example.com\n",
+      "Name <no-reply@example.com>",
+      "no reply@example.com",
+      "a@b@c.example.com",
+    ])
+      expect(() => parseAuthEnv({ ...AUTH_BASE, AUTH_EMAIL_FROM: sender })).toThrow(
+        /^Invalid environment fields: AUTH_EMAIL_FROM$/,
+      );
+    expect(isPlainEmailAddress("no-reply@example.com")).toBe(true);
+    expect(isPlainEmailAddress("no.reply+tag@mail.example.co.uk")).toBe(true);
+    expect(isPlainEmailAddress("no-reply@example.com ")).toBe(false);
+  });
+
+  it("refuses a credential that could not travel in an authorization header", () => {
+    const sending = { ...AUTH_BASE, AUTH_EMAIL_PROVIDER: "resend", AUTH_EMAIL_FROM: "a@b.example" };
+    for (const key of [
+      "",
+      "short",
+      "re_key with spaces",
+      "re_key\r\nX-Injected: 1",
+      "a".repeat(513),
+    ])
+      expect(() => parseAuthEnv({ ...sending, RESEND_API_KEY: key })).toThrow(
+        /^Invalid environment fields: RESEND_API_KEY$/,
+      );
+  });
+
+  it("reads none of it while authentication is off, and refuses a production that delivers nothing", () => {
+    // A leftover credential is not validated, and cannot fail the start-up of a deployment that
+    // does not authenticate: the whole delivery configuration is only reached once the flag is on.
+    const off = parseAuthEnv({
+      AUTH_ENABLED: "false",
+      AUTH_EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "not a key at all",
+      AUTH_EMAIL_FROM: "not an address",
+    });
+    expect(off.AUTH_ENABLED).toBe(false);
+    // A production that cannot deliver a single code is refused, and one that can is accepted.
+    expect(() =>
+      parseAuthEnv({ ...AUTH_BASE, NODE_ENV: "production", AUTH_EMAIL_PROVIDER: "none" }),
+    ).toThrow(/^Invalid environment fields: AUTH_EMAIL_PROVIDER$/);
+    expect(
+      parseAuthEnv({
+        ...AUTH_BASE,
+        NODE_ENV: "production",
+        AUTH_EMAIL_PROVIDER: "resend",
+        RESEND_API_KEY: "re_1f8c0d5b7a2e49386fb1c07d5a2e4",
+        AUTH_EMAIL_FROM: "no-reply@example.com",
+      }).AUTH_EMAIL_PROVIDER,
+    ).toBe("resend");
   });
 });

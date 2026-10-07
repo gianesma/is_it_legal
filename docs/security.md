@@ -258,17 +258,149 @@ contatori interni non compaiono mai in risposte o log. Cancellare il cookie
 aggira soltanto la quota client; quota per origine e limite globale restano
 attivi. Limiti validati e conservativi, documentati in `apps/web/.env.example`.
 
+## Preview gratuita, entitlement e superfici complete
+
+La preview è l'unico payload terminale di una lettura anonima o di un proprietario
+senza entitlement: la route di stato non ha un percorso che serializzi il report
+memorizzato, perché `scanStatusV1Schema` non ha un campo `report`. Il contenuto
+completo esiste su una sola superficie, `GET /api/v1/scans/{id}/report`, con il
+PDF che riusa lo stesso handler e ne restituisce identici i rifiuti. Il download
+JSON e il prompt AI non hanno route proprie: derivano nel client dal payload già
+sbloccato, quindi non sono raggiungibili senza la stessa decisione.
+
+L'accesso è deciso una sola volta, in `authorizeReport`, dalla funzione pura
+`decideReportAccess` su principal, proprietà ed entitlement; nessuna route
+ricalcola la policy. Nel web `readFirst` prova prima l'account e poi la prova
+anonima e ripete la lettura solo sul `not_found` non enumerabile: ogni altro
+esito è definitivo, quindi una scansione raggiunta dall'account non ricade mai su
+una prova più debole. Esiti HTTP: `401` quando serve una sessione account,
+`402 / report_locked` quando l'entitlement manca, è scaduto o è revocato, il
+medesimo `404 / scan_not_found` per scansione inesistente, non propria o non
+ancora terminale; "non esiste" e "non è tuo" restano indistinguibili e nessuna
+superficie enumera job altrui. Il `402` è minimale e identico nei tre casi: solo
+codice, codice prodotto e prezzo canonico dal catalogo condiviso, senza fornitore,
+URL di checkout, motivo o dati che distinguano l'assenza dalla scadenza o dalla
+revoca. Prezzo, valuta e codice prodotto non sono mai letti da corpo, query o
+header; con l'API disattivata ogni superficie risponde `404` come una route
+assente.
+
+L'entitlement è provider-neutral: conserva identificatori opachi, il codice
+prodotto, una chiave provider minuscola e un riferimento di transazione, mai
+email, carta, ricevuta o altri dati personali. L'entitlement di un altro account
+non viene mai letto, perché la query usa solo l'account proprietario. Lo stato
+`expired` è derivato dal clock PostgreSQL a ogni lettura e non è memorizzato.
+Nessun endpoint pubblico può creare un entitlement, non esistono route di
+amministrazione o debug, non esiste un bypass basato su `NODE_ENV` e non esiste un
+endpoint che simuli il pagamento: l'unico ingresso di scrittura è
+`grantReportEntitlement`, raggiungibile da codice interno attendibile o da un
+futuro webhook dopo la verifica della propria firma.
+
+La preview è costruita sul server e il report completo non viaggia mai accanto a
+essa. I dati completi non raggiungono il browser, l'HTML, gli attributi, lo stato
+React o il payload RSC, e non sono nascosti soltanto via CSS: ciò che non è nel
+payload non può essere rivelato dalla pagina. Il download JSON e il prompt
+partono dal payload pubblico ottenuto dalla route del report, non da anteprime
+nascoste.
+
+### Sfocatura grafica e redazione server
+
+L'area bloccata della pagina non contiene dati reali, e la sfocatura è una
+composizione, non una copia nascosta. L'unico confine è la redazione lato server:
+la proiezione gratuita è l'oggetto chiuso descritto sopra, ed è l'unica cosa che
+la route di stato consegna. Nella parte oscurata compaiono soltanto i nomi
+generici delle sezioni del report (vocabolario di prodotto già pubblico),
+descrizioni altrettanto generiche, i conteggi che la preview consente e barre
+decorative senza testo, marcate `aria-hidden`; per chi usa uno screen reader una
+frase in `sr-only` spiega che le sezioni sono bloccate e che nulla di esse è
+presente nella pagina. Titoli e identificatori di regola, motivazioni, evidenze,
+suggerimenti, fonti, dettagli tecnici, contenuto del prompt e payload completo non
+hanno alcun percorso verso il DOM, gli attributi, lo stato o il CSS. La verifica
+lo controlla come assenza: le stringhe che esistono solo nel report memorizzato
+non compaiono nel markup della pagina, nemmeno nella versione stampata — dove le
+barre decorative spariscono e restano l'etichetta e l'invito, quindi la stampa
+non può produrre qualcosa che passi per il report completo.
+
+Il dialogo di accesso non conserva nulla nel browser: indirizzo e codice restano
+nei campi del form e nello stato del componente, mai in `localStorage`,
+`sessionStorage`, cookie, URL o log, e la pagina non serializza l'indirizzo nel
+markup. I rifiuti mostrati sono frasi italiane di un set chiuso: nessuna causa,
+nessun fornitore, nessun host, nessun codice di stato, nessuno stack.
+
+## Confine del pagamento: chi può concedere un entitlement
+
+L'accesso al report completo si concede in un solo modo: una notifica Paddle con
+firma verificata sul corpo grezzo, che nomina un tentativo di acquisto
+memorizzato, la cui transazione corrisponde al prodotto e al prezzo configurati.
+Tutto il resto è, per costruzione, incapace di farlo. La matrice seguente è la
+regola di fiducia di questo incremento, e ogni riga è coperta da un test offline.
+
+| Attore o evento                                                       | Può creare un entitlement? | Perché                                                                                                             |
+| --------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Browser: apertura del checkout, callback JS di successo, redirect     | **No**                     | Nessuno di questi eventi esiste in questo incremento e nessuno è letto: il percorso di concessione non li riceve   |
+| Browser: URL di ritorno, parametro di query, transaction ID nel corpo | **No**                     | Il corpo della rotta di checkout è l'oggetto vuoto; la concessione legge la riga interna, mai un valore del client |
+| Client HTTP non autenticato                                           | **No**                     | `POST …/checkout` risponde `401` prima di qualunque query; il webhook non ha sessioni ma richiede una firma valida |
+| Account non proprietario della scansione                              | **No**                     | Proprietà risolta dal database (riga del tentativo e `scan_jobs`), risposta `404` non enumerabile                  |
+| Notifica Paddle con firma mancante, errata, malformata o scaduta      | **No**                     | Rifiuto prima del parsing; il pool non viene nemmeno aperto                                                        |
+| Notifica Paddle autentica ma duplicata                                | **No (una sola volta)**    | Chiave primaria `(provider, event_id)`: il replay restituisce l'esito già memorizzato                              |
+| Notifica autentica che non corrisponde a un tentativo memorizzato     | **No**                     | Registrata come evento ignorato con codice sanitizzato; la transazione non è mai abbinata per posizione o importo  |
+| Tentativo `pending`, `creating`, `failed` o `expired`                 | **No**                     | Solo `ready` e `completed` possono portare una transazione memorizzata, ed è un invariante del database            |
+| Errore PostgreSQL durante la concessione                              | **No**                     | La transazione scrive entitlement, stato dell'intento ed evento insieme: il rollback non lascia nulla              |
+| Operatore con accesso al database                                     | Sì, deliberatamente        | La riconciliazione manuale è l'unica via per un tentativo ambiguo, ed è documentata in [runbook.md](runbook.md)    |
+
+L'endpoint di notifica non usa un IP allowlist e non ne ha bisogno: un allowlist
+è un controllo di rete che non autentica il contenuto, mentre la firma HMAC
+sull'esatto corpo binario autentica proprio ciò che viene elaborato. La
+verifica confronta con `timingSafeEqual` **tutti** gli `h1` dell'header senza
+uscita anticipata, perché durante una rotazione del segreto il fornitore firma
+con i due segreti e un confronto che si fermasse al primo sarebbe una via per
+misurare il tempo di risposta. La tolleranza temporale è di 5 secondi — quella
+degli SDK ufficiali — e non è una variabile d'ambiente: un orologio che sbaglia
+di più si corregge, non si compensa allargando la finestra.
+
+Il segreto del webhook, la chiave API e il price ID vivono solo nel processo
+server. Il modulo condiviso `shared/paddle.ts` è puro protocollo — schemi,
+costanti ed espressioni regolari, nessun I/O e nessun `node:crypto` — perché è
+importato anche da componenti client e nulla di ciò che contiene può mettere un
+segreto o un calcolo di firma in un bundle del browser. `shared/checkout.ts`
+espone alla pagina solo tre campi (`schemaVersion`, `provider`, `status`): nessuna
+chiave, nessun prezzo, nessun host, nessun segreto raggiunge l'interfaccia, e un
+test lo verifica per assenza sul valore serializzato.
+
+Ciò che una notifica lascia nel database è deliberatamente povero: sei fatti
+dell'evento, lo stato di elaborazione e un codice di risultato. Il corpo non è
+conservato da nessuna parte e non esiste una colonna che potrebbe contenerlo: nel
+namespace del pagamento non entrano email, nome, indirizzo, dati fiscali, metodo
+di pagamento, IP, custom data completa né messaggi di errore del fornitore. Lo
+stesso vale per i log: una riga per tentativo e una per notifica, composte
+soltanto da evento chiuso, esito chiuso, codice chiuso, ambiente, durata e
+correlation ID, passate dall'unico redattore del deployment. Non esiste un campo
+in cui una credenziale, una firma, un corpo, un indirizzo, un customer ID, un
+transaction ID completo, un account, una scansione o una custom data potrebbero
+arrivare, e il redattore è applicato comunque in uscita.
+
 ## Retention e cancellazione
 
 Il comando di retention (`pnpm --filter @site-compliance/database retention`) è
 un'operazione di manutenzione con opt-in esplicito e dry-run a soli conteggi:
-elimina definitivamente job terminali scaduti (completed|partial 30 giorni,
-failed 7) e contatori quota oltre finestra più margine, mai job
-`queued|running`, migration history o metadati. La cancellazione è hard delete:
-report e record di idempotenza non sono recuperabili e le letture restituiscono
-404; nessuna archiviazione o legal hold. Batch `FOR UPDATE SKIP LOCKED` con
-ricontrollo di stato e cutoff sul clock PostgreSQL nella stessa transazione;
-log limitati a conteggi/durata/codici, mai job ID, URL, hash, cookie o report.
+elimina definitivamente le scansioni non acquistate dopo 7 giorni dal
+completamento (`SCAN_RETENTION_UNPAID_REPORT_DAYS`, default 7; il vecchio nome
+`SCAN_RETENTION_COMPLETED_DAYS` da 30 giorni è stato sostituito e non è più
+letto), le scansioni `failed` secondo la propria policy invariata (7 giorni) e i
+contatori quota oltre finestra più margine, mai job `queued|running`, migration
+history o metadati. La cancellazione è hard delete: report e record di
+idempotenza non sono recuperabili e le letture restituiscono 404; nessuna
+archiviazione o legal hold. Batch `FOR UPDATE SKIP LOCKED` con ricontrollo di
+stato e cutoff sul clock PostgreSQL nella stessa transazione; log limitati a
+conteggi/durata/codici, mai job ID, URL, hash, cookie o report. Un entitlement
+attivo protegge il report per il periodo acquistato, `granted_at` più
+`SCAN_RETENTION_ENTITLEMENT_DAYS` (default 365, validato tra 1 e 3650); scaduto
+vale il proprio `expires_at`; revocato vale la scadenza originariamente concessa
+— mai sotto la finestra gratuita e mai una cancellazione retroattiva: revocare
+non accorcia il periodo già acquistato. Un entitlement di un altro account o di
+un'altra scansione non protegge nulla. `failed` resta a 7 giorni e
+`queued|running` non sono mai candidati. Le righe di `report_entitlements` sono
+eliminate nello stesso batch, prima delle scansioni, così le foreign key
+`RESTRICT` non fanno fallire l'operazione; il dry-run resta a soli conteggi.
 In produzione la retention è un requisito operativo da schedulare
 esternamente: nessun processo periodico parte automaticamente dal codice.
 
@@ -421,7 +553,9 @@ job posseduto letto da anonimo — è lo stesso `not_found`: nessuna superficie
 distingue "non esiste" da "non è tuo" e nessuna enumera i job altrui. La claim di
 una scansione anonima è idempotente e atomica, quindi nemmeno il replay rivela se
 il job esisteva già ed è indistinguibile dal caso `not_found` per ogni input non
-valido.
+valido. Al contenuto completo si applica in più l'entitlement, con la stessa
+decisione unica descritta in "Preview gratuita, entitlement e superfici
+complete": le route non duplicano né la proprietà né la policy commerciale.
 
 Il token di acquisizione è interno e non compare nel job. La memoria impedisce
 doppie acquisizioni solo nella stessa istanza: implementa lease e recupero ma non
@@ -458,6 +592,8 @@ identificatore interno opaco e la coppia `(provider, subject)` necessaria a
 risolvere un principal già verificato. L'autenticazione non cambia questa regola:
 l'identità esterna è `(email-code, <id della libreria>)` e l'email resta confinata
 nel namespace `auth_*`, mai in `scan_jobs`, report, log o metadati di pagamento.
+L'unico metadato commerciale persistito è l'entitlement provider-neutral, che non
+contiene l'indirizzo né altri dati personali.
 Non si memorizzano password né profili Paddle, e nessuna tabella contiene token di
 accesso di provider. Provider, subject e hash dell'ambito non compaiono in log,
 errori pubblici, report o risposte HTTP: le porte restituiscono solo l'identificatore

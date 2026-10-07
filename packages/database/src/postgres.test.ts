@@ -150,6 +150,8 @@ describe("PostgreSQL boundary offline", () => {
       "009_origin_leases.sql",
       "010_accounts.sql",
       "011_authentication.sql",
+      "012_report_entitlements.sql",
+      "013_checkout_intents_and_webhook_inbox.sql",
     ]);
   });
   it("keeps the shared readiness snapshot byte-identical to the packaged migrations", async () => {

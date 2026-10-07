@@ -17,7 +17,10 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await verifyTestDatabase();
-  await admin.query("TRUNCATE scan_jobs");
+  // Every table referencing scan_jobs is truncated with it: RESTRICT keys refuse a partial set.
+  await admin.query(
+    "TRUNCATE scan_jobs, report_entitlements, checkout_intents, paddle_webhook_events",
+  );
   await admin.query("TRUNCATE scan_origin_leases");
 });
 afterAll(async () => {
@@ -238,8 +241,9 @@ describe("PostgreSQL distributed per-origin coordination", () => {
       ["a".repeat(64), "b".repeat(64)],
     );
     const outcome = await runScanRetention(admin, {
-      completedDays: 1,
+      unpaidReportDays: 1,
       failedDays: 1,
+      entitlementDays: 365,
       quotaWindowSeconds: 60,
       quotaMarginSeconds: 3600,
       originLeaseDays: 30,

@@ -1,7 +1,12 @@
 import {
   canAccessScan,
+  decideReportAccess,
+  entitlementGrantSchema,
+  entitlementIdSchema,
   externalIdentitySchema,
   managedScanJobSchema,
+  previewCommercial,
+  projectReportPreview,
   scanClaimRequestSchema,
   scanPrincipalSchema,
   scanSubmissionSchema,
@@ -11,12 +16,18 @@ import {
   deriveScanTerminalStatus,
   scanReportSchema,
   runningScanPhaseSchema,
+  ENTITLEMENT_PRODUCT_CODE,
 } from "@site-compliance/shared";
 import type {
   AccountLookup,
   AccountResolution,
+  EntitlementGrantResult,
+  EntitlementRevokeResult,
   ManagedScanJob,
+  ReportAccessDecision,
+  ReportPreview,
   ScanClaimOutcome,
+  ScanPrincipal,
   ScanRequest,
   ScanReport,
   RunningScanPhase,
@@ -100,6 +111,27 @@ const failure = (error: PublicScanError, fields: ValidationField[] = []) => ({
   fields,
 });
 
+/**
+ * What a status read is allowed to carry. The free preview is present exactly for a terminal scan
+ * and is the only terminal payload this shape can hold: the complete report is not a member, so no
+ * presenter can obtain it from a status read even by accident.
+ */
+export interface ScanStatusRead {
+  job: ManagedScanJob;
+  preview: ReportPreview | null;
+  decision: ReportAccessDecision;
+}
+
+/**
+ * What a complete-report read is allowed to carry. Each outcome is a distinct value rather than a
+ * filtered job, so the four surfaces that consume it can only ever map the decision they were
+ * given; the report itself is present solely in `unlocked`, and only after the whole policy ran.
+ */
+export type ReportRead =
+  | { outcome: "unlocked"; job: ManagedScanJob; report: ScanReport }
+  | { outcome: "locked"; reason: "none" | "expired" | "revoked" }
+  | { outcome: "authentication_required" };
+
 export function createScanApplication(dependencies: {
   repository: ScanRepository;
   executor: ScanExecutor;
@@ -132,6 +164,25 @@ export function createScanApplication(dependencies: {
         ),
       );
     }
+  };
+  /**
+   * The single authorization decision behind every surface that carries complete content: the
+   * report view, the PDF, the complete JSON and the AI prompt. It is computed here, once, and
+   * never re-derived by a route.
+   *
+   * The entitlement is queried only for the account that owns the scan, and with that account's
+   * own identifier, so another account's entitlement is not merely ignored — it is never read.
+   * The product is a constant of the catalog, never a value from the request.
+   */
+  const authorizeReport = async (
+    principal: ScanPrincipal,
+    job: ManagedScanJob,
+  ): Promise<ReportAccessDecision> => {
+    const entitlement =
+      principal.kind === "account" && job.accountId === principal.accountId
+        ? await repository.findEntitlement(principal.accountId, job.id, ENTITLEMENT_PRODUCT_CODE)
+        : null;
+    return decideReportAccess({ principal, ownership: job, entitlement });
   };
   return {
     async submit(
@@ -228,6 +279,125 @@ export function createScanApplication(dependencies: {
       const parsed = scanPrincipalSchema.safeParse(principal);
       if (!parsed.success) return failure(publicScanError("not_found", "waiting"));
       return readWith(id, (job) => canAccessScan(parsed.data, job));
+    },
+    async authorizeReport(
+      principal: ScanPrincipal,
+      job: ManagedScanJob,
+    ): Promise<ReportAccessDecision> {
+      return authorizeReport(principal, job);
+    },
+    /**
+     * Status read. It returns the job plus, for a terminal scan, the free preview — and never the
+     * complete report, which is not part of the shape. The commercial flag comes from the same
+     * decision the report surfaces use, so the two can never disagree.
+     */
+    async readStatus(principal: unknown, id: unknown): Promise<ApplicationResult<ScanStatusRead>> {
+      const parsed = scanPrincipalSchema.safeParse(principal);
+      if (!parsed.success) return failure(publicScanError("not_found", "waiting"));
+      const read = await readWith(id, (job) => canAccessScan(parsed.data, job));
+      if (!read.ok) return read;
+      try {
+        const decision = await authorizeReport(parsed.data, read.value);
+        const job = read.value;
+        const terminal = job.status === "completed" || job.status === "partial";
+        return {
+          ok: true,
+          value: {
+            job,
+            decision,
+            preview: terminal ? projectReportPreview(job, previewCommercial(decision)) : null,
+          },
+        };
+      } catch (error) {
+        return failure(
+          publicScanError(
+            error instanceof RepositoryUnavailableError
+              ? "repository_unavailable"
+              : "internal_error",
+            "waiting",
+          ),
+        );
+      }
+    },
+    /**
+     * Complete-report read. The report leaves this method only through `unlocked`, which requires
+     * the caller to be an authenticated account, to own the scan and to hold an active entitlement
+     * for that exact scan. A refusal is returned as a decision, never as a partially built report.
+     */
+    async readReport(principal: unknown, id: unknown): Promise<ApplicationResult<ReportRead>> {
+      const parsed = scanPrincipalSchema.safeParse(principal);
+      if (!parsed.success) return failure(publicScanError("not_found", "waiting"));
+      const read = await readWith(id, (job) => canAccessScan(parsed.data, job));
+      if (!read.ok) return read;
+      try {
+        const decision = await authorizeReport(parsed.data, read.value);
+        if (decision.outcome === "denied") return failure(publicScanError("not_found", "waiting"));
+        if (decision.outcome === "authentication_required")
+          return { ok: true, value: { outcome: "authentication_required" } };
+        if (decision.outcome === "locked")
+          return { ok: true, value: { outcome: "locked", reason: decision.reason } };
+        const report = read.value.report;
+        // A non-terminal scan has no complete report yet: the read is a not-found, as before.
+        if (!report) return failure(publicScanError("not_found", "waiting"));
+        return { ok: true, value: { outcome: "unlocked", job: read.value, report } };
+      } catch (error) {
+        return failure(
+          publicScanError(
+            error instanceof RepositoryUnavailableError
+              ? "repository_unavailable"
+              : "internal_error",
+            "waiting",
+          ),
+        );
+      }
+    },
+    /**
+     * Grants the complete-report entitlement. This is the one entry point a future payment webhook
+     * will call after verifying its own signature; today only internal code and tests invoke it,
+     * no route or query parameter reaches it, and nothing in it can be influenced by a client:
+     * the account, the scan, the provider and the reference all come from the caller's own
+     * verified context, and the product must be the catalog's.
+     */
+    async grantReportEntitlement(
+      input: unknown,
+    ): Promise<ApplicationResult<EntitlementGrantResult>> {
+      const parsed = entitlementGrantSchema.safeParse(input);
+      if (!parsed.success || parsed.data.productCode !== ENTITLEMENT_PRODUCT_CODE)
+        return failure(publicScanError("invalid_input", "waiting"));
+      try {
+        return {
+          ok: true,
+          value: await repository.grantEntitlement(dependencies.id(), parsed.data),
+        };
+      } catch (error) {
+        return failure(
+          publicScanError(
+            error instanceof RepositoryUnavailableError
+              ? "repository_unavailable"
+              : "internal_error",
+            "waiting",
+          ),
+        );
+      }
+    },
+    /** Revocation is one-way and idempotent; it is never reachable from a public surface. */
+    async revokeReportEntitlement(
+      input: unknown,
+    ): Promise<ApplicationResult<EntitlementRevokeResult>> {
+      const parsed = entitlementIdSchema.safeParse(input);
+      if (!parsed.success) return failure(publicScanError("invalid_input", "waiting"));
+      try {
+        return { ok: true, value: await repository.revokeEntitlement(parsed.data) };
+      } catch (error) {
+        return failure(
+          publicScanError(
+            error instanceof RepositoryUnavailableError
+              ? "repository_unavailable"
+              : "internal_error",
+            "waiting",
+          ),
+        );
+      }
     },
     /**
      * Provider-neutral account resolution, called by the future authentication adapter with an

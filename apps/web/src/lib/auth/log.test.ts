@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  AUTH_EMAIL_DELIVERY_EVENT,
   REDACTED,
   createAuthLogger,
+  logEmailDelivery,
   sanitizeLogRecord,
   sanitizeLogText,
   consoleAuthLogSink,
 } from "./log";
 import type { AuthLogRecord } from "./log";
+import type { AuthenticationEmailFailure } from "./email-sender";
 
 const email = "person@example.com";
 const code = "418205";
@@ -53,6 +56,43 @@ describe("authentication log redaction", () => {
     expect(record?.message).not.toContain(email);
     expect(record?.message).not.toContain(code);
     expect(record?.message).not.toContain(token);
+  });
+
+  it("writes a delivery as one closed line that the redactor leaves untouched", () => {
+    const outcomes: Array<"sent" | "failed"> = ["sent", "failed"];
+    const codes: Array<AuthenticationEmailFailure | "none"> = [
+      "none",
+      "no_provider",
+      "timeout",
+      "auth_rejected",
+      "rate_limited",
+      "invalid_payload",
+      "sender_rejected",
+      "unavailable",
+      "malformed_reply",
+      "conflict",
+      "network_error",
+    ];
+    const records: AuthLogRecord[] = [];
+    // Every code the adapter can report, at both ends of the duration it can spend: none of them
+    // may be swallowed by the redactor, which removes any run of four to ten digits.
+    for (const outcome of outcomes)
+      for (const code of codes)
+        for (const durationMs of [0, 7, 999, 1_000, 4_000, 60_000, 999_999])
+          logEmailDelivery((record) => records.push(record), { outcome, code, durationMs });
+    expect(records).toHaveLength(outcomes.length * codes.length * 7);
+    for (const record of records) {
+      expect(sanitizeLogText(record.message)).toBe(record.message);
+      expect(record.message).toMatch(
+        /^auth\.email\.delivery outcome:(sent|failed) code:[a-z_]+ duration:[0-9.]+s$/,
+      );
+    }
+    expect(records[0]!.message).toBe(
+      `${AUTH_EMAIL_DELIVERY_EVENT} outcome:sent code:none duration:0.000s`,
+    );
+    // A delivery that left the process is news; one that did not is a warning.
+    expect(records.find((record) => record.message.includes("outcome:sent"))?.level).toBe("info");
+    expect(records.find((record) => record.message.includes("outcome:failed"))?.level).toBe("warn");
   });
 
   it("writes one structured line per record and never a value", () => {

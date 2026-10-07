@@ -18,11 +18,13 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await verifyTestDatabase();
-  // One statement: scan_jobs and account_identities reference accounts and the authentication
-  // tables reference auth_users, so every referencing table is truncated together rather than
-  // with CASCADE.
+  // One statement: scan_jobs and account_identities reference accounts, report_entitlements and
+  // checkout_intents reference both scan_jobs and accounts, and the authentication tables reference
+  // auth_users, so every referencing table is truncated together rather than with CASCADE. The
+  // webhook inbox references nothing but is cleaned with the rest so each test starts from no
+  // recorded event.
   await admin.query(
-    "TRUNCATE scan_jobs, scan_origin_leases, account_identities, accounts, auth_sessions, auth_accounts, auth_verifications, auth_users",
+    "TRUNCATE scan_jobs, report_entitlements, checkout_intents, paddle_webhook_events, scan_origin_leases, account_identities, accounts, auth_sessions, auth_accounts, auth_verifications, auth_users",
   );
 });
 afterAll(async () => {
@@ -78,7 +80,7 @@ describe("PostgreSQL storage and SQL integrity", () => {
     expect((await admin.query("SELECT * FROM schema_migrations ORDER BY name")).rows).toEqual(
       before.rows,
     );
-    expect(before.rows).toHaveLength(11);
+    expect(before.rows).toHaveLength(13);
   });
   it("applies 006 incrementally on a schema at 005, preserving historical rows and history", async () => {
     await clearSchema();
@@ -95,6 +97,8 @@ describe("PostgreSQL storage and SQL integrity", () => {
       "009_origin_leases.sql",
       "010_accounts.sql",
       "011_authentication.sql",
+      "012_report_entitlements.sql",
+      "013_checkout_intents_and_webhook_inbox.sql",
     ]);
     // A schema migrated with the historical runner at 005 keeps a persisted 1.3.0 job.
     await inTransaction(admin, async (client) => {
@@ -143,6 +147,8 @@ describe("PostgreSQL storage and SQL integrity", () => {
       "009_origin_leases.sql",
       "010_accounts.sql",
       "011_authentication.sql",
+      "012_report_entitlements.sql",
+      "013_checkout_intents_and_webhook_inbox.sql",
     ]);
     // A schema migrated with the historical runner at 009 keeps one job per published catalog.
     await inTransaction(admin, async (client) => {

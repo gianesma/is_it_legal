@@ -11,8 +11,11 @@ import type { ScanApiPoolEntry } from "../scan-api/compose";
 import { createAuthApiHandlers } from "./auth-api";
 import type { AuthApiHandlers } from "./auth-api";
 import { createAuthGate } from "./composition";
-import { createCapturingEmailSender } from "./email-sender";
-import type { CapturingEmailSender } from "./email-sender";
+import { AuthenticationEmailError, createCapturingEmailSender } from "./email-sender";
+import type { AuthenticationEmailSender, CapturingEmailSender } from "./email-sender";
+import { opaqueKey } from "./keys";
+import { sanitizeLogText } from "./log";
+import type { AuthLogRecord } from "./log";
 
 // The real entry of the process is never built here: the seam that would open PostgreSQL is a mock,
 // so a test can prove that nothing touches it while authentication is off.
@@ -32,7 +35,7 @@ function enabledEnv(overrides: Record<string, string> = {}): Record<string, stri
     AUTH_ENABLED: "true",
     AUTH_SECRET: SECRET,
     AUTH_PUBLIC_URL: PUBLIC_URL,
-    AUTH_EMAIL_PROVIDER: "capture",
+    AUTH_EMAIL_PROVIDER: "none",
     ...overrides,
   };
 }
@@ -45,8 +48,9 @@ function fakeEntry(): ScanApiPoolEntry {
     auth_accounts: [],
     auth_verifications: [],
   };
+  const repository = createMemoryScanRepository();
   const application = createScanApplication({
-    repository: createMemoryScanRepository(),
+    repository,
     executor: {
       async execute() {
         throw new ScanExecutionError("internal_error");
@@ -59,9 +63,11 @@ function fakeEntry(): ScanApiPoolEntry {
   return {
     application: {
       submit: (input) => application.submit(input),
-      read: (id, clientScopeHash) => application.read(id, clientScopeHash),
+      readStatus: (principal, id) => application.readStatus(principal, id),
+      readReport: (principal, id) => application.readReport(principal, id),
     },
     pool: memoryAdapter(db) as unknown as ScanApiPoolEntry["pool"],
+    repository,
     accounts: {
       resolveAccount: (identity) => application.resolveAccount(identity),
       claimAnonymousScan: (input) => application.claimAnonymousScan(input),
@@ -99,13 +105,22 @@ interface Harness {
 function harness(options: {
   env: Record<string, string>;
   entry?: () => Promise<ScanApiPoolEntry | null>;
+  /**
+   * The port to inject. `composed` leaves the choice to the composition, which is the only way a
+   * test can observe which adapter the configuration actually built.
+   */
+  sender?: AuthenticationEmailSender | "composed";
+  log?: AuthLogRecord[];
 }): Harness {
   const sender = createCapturingEmailSender();
   const loadSharedEntry = vi.fn(options.entry ?? (async () => fakeEntry()));
+  // `composed` leaves the property out entirely: the composition then builds the adapter the
+  // configuration names, which is the only way a test can observe that choice.
+  const injected = options.sender === "composed" ? undefined : (options.sender ?? sender);
   const gate = createAuthGate({
     env: () => options.env,
-    sender,
-    logSink: () => undefined,
+    ...(injected === undefined ? {} : { sender: injected }),
+    logSink: (record) => options.log?.push(record),
     loadSharedEntry: loadSharedEntry as unknown as () => Promise<ScanApiPoolEntry | null>,
   });
   return { gate, handlers: createAuthApiHandlers(gate), sender, loadSharedEntry };
@@ -239,5 +254,141 @@ describe("authentication enabled", () => {
     expect(second).not.toBe(first);
     expect(loadSharedEntry).toHaveBeenCalledTimes(2);
     await gate.dispose();
+  });
+});
+
+/** Asks for a code the way the route does, so the delivery path is the real one. */
+function requestCode(handlers: AuthApiHandlers, email: string): Promise<Response> {
+  return handlers.requestCode(
+    new Request(`${PUBLIC_URL}/api/v1/auth`, {
+      method: "POST",
+      headers: new Headers({ origin: PUBLIC_URL, "content-type": "application/json" }),
+      body: JSON.stringify({ email }),
+    }),
+  );
+}
+
+describe("code delivery", () => {
+  const EMAIL = "person@example.com";
+  const DELIVERY_LINE = /^auth\.email\.delivery outcome:(\w+) code:(\w+) duration:[0-9.]+s$/;
+
+  /**
+   * The delivery line alone. A failed delivery also makes the library log the error it caught —
+   * through the same redacting logger — so the sink holds two records and only this one is the
+   * composition's own.
+   */
+  function deliveryLines(log: readonly AuthLogRecord[]): AuthLogRecord[] {
+    return log.filter((record) => record.message.startsWith("auth.email.delivery"));
+  }
+
+  it("delivers nothing when no provider is configured, and records why once", async () => {
+    const log: AuthLogRecord[] = [];
+    // No sender is injected: the composition builds the one its configuration names.
+    const { gate, handlers } = harness({ env: enabledEnv(), log, sender: "composed" });
+    const response = await requestCode(handlers, EMAIL);
+    // The caller learns nothing: the same accepted answer a delivered code produces.
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({ apiVersion: "v1", disposition: "accepted" });
+    const lines = deliveryLines(log);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.level).toBe("warn");
+    expect(lines[0]!.message).toMatch(DELIVERY_LINE);
+    expect(lines[0]!.message).toContain("code:no_provider");
+    await gate.dispose();
+  });
+
+  it("records a delivered message without recording anything of it", async () => {
+    const log: AuthLogRecord[] = [];
+    const { gate, handlers, sender } = harness({ env: enabledEnv(), log });
+    const response = await requestCode(handlers, EMAIL);
+    expect(response.status).toBe(202);
+    const [message] = sender.captured();
+    expect(message).toBeDefined();
+    const lines = deliveryLines(log);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.level).toBe("info");
+    expect(lines[0]!.message).toMatch(DELIVERY_LINE);
+    expect(lines[0]!.message).toContain("outcome:sent");
+    expect(lines[0]!.message).toContain("code:none");
+    // The line is already closed: the only redaction point in the process leaves it untouched, so
+    // the code, the duration and the outcome survive exactly as written.
+    expect(sanitizeLogText(lines[0]!.message)).toBe(lines[0]!.message);
+    for (const value of [EMAIL, message!.code, SECRET]) {
+      expect(lines[0]!.message).not.toContain(value);
+    }
+    await gate.dispose();
+  });
+
+  it.each(["timeout", "rate_limited", "sender_rejected"] as const)(
+    "records a %s failure as a closed code and keeps the caller's answer generic",
+    async (code) => {
+      const log: AuthLogRecord[] = [];
+      const sender: AuthenticationEmailSender = {
+        sendAuthenticationCode: async () => {
+          throw new AuthenticationEmailError(code);
+        },
+      };
+      const { gate, handlers } = harness({ env: enabledEnv(), log, sender });
+      const response = await requestCode(handlers, EMAIL);
+      expect(response.status).toBe(202);
+      expect(await response.json()).toEqual({ apiVersion: "v1", disposition: "accepted" });
+      const lines = deliveryLines(log);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]!.message).toContain(`outcome:failed code:${code}`);
+      expect(lines[0]!.message).not.toContain(EMAIL);
+      await gate.dispose();
+    },
+  );
+
+  it("reports an unrecognized failure as unavailable instead of writing it down", async () => {
+    const log: AuthLogRecord[] = [];
+    const sender: AuthenticationEmailSender = {
+      sendAuthenticationCode: async () => {
+        throw new Error(`provider refused ${EMAIL} with code 123456`);
+      },
+    };
+    const { gate, handlers } = harness({ env: enabledEnv(), log, sender });
+    expect((await requestCode(handlers, EMAIL)).status).toBe(202);
+    const lines = deliveryLines(log);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.message).toContain("code:unavailable");
+    const rendered = JSON.stringify(log);
+    expect(rendered).not.toContain(EMAIL);
+    expect(rendered).not.toContain("123456");
+    expect(rendered).not.toContain("provider refused");
+    await gate.dispose();
+  });
+
+  it("keys each issuance by its address and its code, and by nothing else", async () => {
+    const { gate, handlers, sender } = harness({ env: enabledEnv() });
+    expect((await requestCode(handlers, EMAIL)).status).toBe(202);
+    expect((await requestCode(handlers, "other@example.com")).status).toBe(202);
+    const messages = sender.captured();
+    expect(messages).toHaveLength(2);
+    for (const message of messages) {
+      // The key is a function of one issuance, so a repeat of it is the same request to the
+      // provider and a new code is a new one.
+      expect(message.idempotencyKey).toBe(
+        opaqueKey(SECRET, "code-delivery", `${message.recipient}\u0000${message.code}`),
+      );
+      expect(message.idempotencyKey).not.toContain(message.code);
+      expect(message.idempotencyKey.length).toBeLessThanOrEqual(256);
+    }
+    expect(messages[0]!.idempotencyKey).not.toBe(messages[1]!.idempotencyKey);
+    await gate.dispose();
+  });
+
+  it("cannot be given the capturing adapter by any environment", () => {
+    // It is reachable only by injection: the value that used to select it is not even a name the
+    // configuration accepts, in production or anywhere else.
+    for (const env of [
+      enabledEnv({ AUTH_EMAIL_PROVIDER: "capture" }),
+      enabledEnv({ AUTH_EMAIL_PROVIDER: "capture", NODE_ENV: "production" }),
+    ]) {
+      expect(() => createAuthGate({ env: () => env })).toThrow(
+        /^Invalid environment fields: AUTH_EMAIL_PROVIDER$/,
+      );
+    }
+    expect(postgresPoolMock).not.toHaveBeenCalled();
   });
 });

@@ -15,7 +15,10 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await verifyTestDatabase();
-  await admin.query("TRUNCATE scan_jobs");
+  // Every table referencing scan_jobs is truncated with it: RESTRICT keys refuse a partial set.
+  await admin.query(
+    "TRUNCATE scan_jobs, report_entitlements, checkout_intents, paddle_webhook_events",
+  );
   await admin.query("TRUNCATE scan_quota_counters");
 });
 afterAll(async () => {

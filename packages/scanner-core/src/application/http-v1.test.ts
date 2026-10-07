@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createMemoryScanRepository } from "@site-compliance/database";
 import {
+  projectReportPreview,
   publicScanError,
   publicScanErrorCodeSchema,
   scanReportSchema,
@@ -10,6 +11,7 @@ import type { ManagedScanJob } from "@site-compliance/shared";
 import {
   createScanResponseV1Schema,
   readScanResponseV1Schema,
+  readScanStatusResponseV1Schema,
   scanResourceV1Schema,
 } from "@site-compliance/shared/scan-api-v1";
 import { evaluateScanEvidence } from "../index.js";
@@ -19,7 +21,8 @@ import {
   mapScanApplicationErrorV1,
   mapScanDependencyUnavailableV1,
   presentCreateScanResultV1,
-  presentReadScanResultV1,
+  presentReadReportResultV1,
+  presentReadScanStatusResultV1,
   presentScanV1,
 } from "./http-v1.js";
 
@@ -75,7 +78,11 @@ describe("pure HTTP v1 presenters", () => {
       fields: [],
     };
     expect(result.error.retryable).toBe(true);
-    for (const response of [presentCreateScanResultV1(result), presentReadScanResultV1(result)]) {
+    for (const response of [
+      presentCreateScanResultV1(result),
+      presentReadScanStatusResultV1(result),
+      presentReadReportResultV1(result),
+    ]) {
       expect(response).toMatchObject({
         status: 503,
         contentType: "application/problem+json",
@@ -83,6 +90,7 @@ describe("pure HTTP v1 presenters", () => {
       });
       expect(createScanResponseV1Schema.safeParse(response).success).toBe(true);
       expect(readScanResponseV1Schema.safeParse(response).success).toBe(true);
+      expect(readScanStatusResponseV1Schema.safeParse(response).success).toBe(true);
       expect(response).not.toHaveProperty("headers");
       expect(JSON.stringify(response)).not.toMatch(/cause|stack|SQL|DATABASE_URL|postgresql/);
     }
@@ -148,10 +156,15 @@ describe("pure HTTP v1 presenters", () => {
       status: 202,
       body: { scanId: "scan-1", disposition: "accepted" },
     });
-    expect(presentReadScanResultV1(await application.read("absent"))).toMatchObject({
+    const anonymous = { kind: "anonymous" as const, clientScopeHash: "a".repeat(64) };
+    expect(
+      presentReadScanStatusResultV1(await application.readStatus(anonymous, "absent")),
+    ).toMatchObject({
       status: 404,
     });
-    expect(presentReadScanResultV1(await application.read("bad/id"))).toMatchObject({
+    expect(
+      presentReadScanStatusResultV1(await application.readStatus(anonymous, "bad/id")),
+    ).toMatchObject({
       status: 400,
       body: { errors: [{ field: "scanId" }] },
     });
@@ -207,10 +220,34 @@ describe("pure HTTP v1 presenters", () => {
       );
       expect(resource).toEqual(presentScanV1(original));
       expect(original).toEqual(before);
-      expect(
-        readScanResponseV1Schema.safeParse(presentReadScanResultV1({ ok: true, value: original }))
-          .success,
-      ).toBe(true);
+      const preview =
+        original.status === "completed" || original.status === "partial"
+          ? projectReportPreview(original, "locked")
+          : null;
+      const statusResponse = presentReadScanStatusResultV1({
+        ok: true,
+        value: { job: original, preview, decision: { outcome: "locked", reason: "none" } },
+      });
+      expect(statusResponse.status).toBe(200);
+      expect(readScanStatusResponseV1Schema.safeParse(statusResponse).success).toBe(true);
+      // The status projection never carries the complete report, in any lifecycle state.
+      expect(JSON.stringify(statusResponse)).not.toContain('"report"');
+      expect(JSON.stringify(statusResponse)).not.toMatch(
+        /secret|ownership|workerId|lease|fingerprint|stack|headers|resolvedIp|localPath|idempotencyKey/,
+      );
+      if (resource.status === "completed" || resource.status === "partial")
+        expect(
+          readScanResponseV1Schema.safeParse(
+            presentReadReportResultV1({
+              ok: true,
+              value: {
+                outcome: "unlocked",
+                job: job(resource.status),
+                report: resource.report,
+              },
+            }),
+          ).success,
+        ).toBe(true);
       if (resource.status === "failed")
         expect(resource.error).toEqual(publicScanError("connection_failed", "collecting_evidence"));
       if (resource.status === "completed" || resource.status === "partial") {
@@ -292,7 +329,12 @@ describe("pure HTTP v1 presenters", () => {
     ).toBe(false);
     const completed = job("completed");
     delete completed.report;
-    expect(presentReadScanResultV1({ ok: true, value: completed })).toMatchObject({
+    expect(
+      presentReadScanStatusResultV1({
+        ok: true,
+        value: { job: completed, preview: null, decision: { outcome: "locked", reason: "none" } },
+      }),
+    ).toMatchObject({
       status: 500,
       body: { code: "internal_error" },
     });

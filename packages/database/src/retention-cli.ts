@@ -22,10 +22,11 @@ if (!env.SCAN_RETENTION_ENABLED) {
   const pool = createPostgresPool(config);
   try {
     const outcome = await runScanRetention(pool, {
-      completedDays: env.SCAN_RETENTION_COMPLETED_DAYS,
+      unpaidReportDays: env.SCAN_RETENTION_UNPAID_REPORT_DAYS,
       failedDays: env.SCAN_RETENTION_FAILED_DAYS,
       quotaWindowSeconds: env.SCAN_RETENTION_QUOTA_WINDOW_SECONDS,
       quotaMarginSeconds: env.SCAN_RETENTION_QUOTA_MARGIN_SECONDS,
+      entitlementDays: env.SCAN_RETENTION_ENTITLEMENT_DAYS,
       originLeaseDays: env.SCAN_RETENTION_ORIGIN_LEASE_DAYS,
       batchSize: env.SCAN_RETENTION_BATCH_SIZE,
       maxBatches: env.SCAN_RETENTION_MAX_BATCHES,
@@ -37,6 +38,8 @@ if (!env.SCAN_RETENTION_ENABLED) {
         event: env.SCAN_RETENTION_DRY_RUN ? "retention_dry_run" : "retention_swept",
         batches: outcome.batches,
         jobCandidates: outcome.jobCandidates,
+        entitlementCandidates: outcome.entitlementCandidates,
+        intentCandidates: outcome.intentCandidates,
         counterCandidates: outcome.counterCandidates,
         originLeaseCandidates: outcome.originLeaseCandidates,
         durationMs: outcome.durationMs,

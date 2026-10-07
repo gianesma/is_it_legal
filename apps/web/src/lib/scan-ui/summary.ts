@@ -1,4 +1,4 @@
-import type { ScanResourceV1 } from "@site-compliance/shared/scan-api-v1";
+import type { ScanResourceV1, ScanStatusV1 } from "@site-compliance/shared/scan-api-v1";
 import { jurisdictionLabel } from "./report-i18n";
 
 export const SCAN_STATUS_LABELS: Record<string, string> = {
@@ -68,7 +68,11 @@ export interface ScanSummaryView {
   findings: FindingView[];
 }
 
-export function isTerminalScan(resource: ScanResourceV1): boolean {
+/**
+ * The polling end condition, shared by both reads: the status projection a visitor polls and the
+ * complete resource an entitled caller receives carry the same lifecycle status.
+ */
+export function isTerminalScan(resource: { status: ScanStatusV1["status"] }): boolean {
   return (
     resource.status === "completed" || resource.status === "partial" || resource.status === "failed"
   );

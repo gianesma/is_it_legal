@@ -27,6 +27,16 @@ const summary = read("../lib/scan-ui/summary.ts");
 const ui = read("../../../../packages/ui/src/index.tsx");
 const preview = read("preview/page.tsx") + read("preview/preview-report-client.tsx");
 const fontsDir = fileURLToPath(new URL("../fonts/", import.meta.url));
+const funnel = read("../lib/scan-ui/funnel.ts");
+const authClient = read("../lib/scan-ui/auth-client.ts");
+const unlockPanel = read("../lib/scan-ui/unlock-panel.tsx");
+const authDialog = read("../lib/scan-ui/auth-dialog.tsx");
+const preCheckout = read("../lib/scan-ui/pre-checkout.tsx");
+const scanPreview = read("../lib/scan-ui/scan-preview.tsx");
+const checkoutCapability = read("../lib/scan-ui/checkout-capability.ts");
+const scanRoute = read("scans/[scanId]/page.tsx");
+const checkout = read("../../../../packages/shared/src/checkout.ts");
+const commercial = read("../../../../packages/shared/src/commercial.ts");
 
 describe("production homepage keeps the real scan flow", () => {
   it("submits with the unchanged payload and idempotency key", () => {
@@ -55,9 +65,14 @@ describe("production homepage keeps the real scan flow", () => {
   });
 
   it("renders the report from the live resource, never from demonstration data", () => {
-    // The homepage hands the real terminal resource to the report, and the hero console mirrors
-    // the same flow state. The public fixture is reachable only from the dev-only preview route.
-    expect(scanPage).toMatch(/<ReportView\s+resource=\{resource\}/);
+    // The scan page polls the free projection and hands the report to the presenter only from the
+    // resource the gated route returned; the public fixture is reachable only from the dev-only
+    // preview route, and no complete content is ever taken from a fixture.
+    expect(scanPage).toMatch(/<ReportView\s+resource=\{report\}/);
+    // The projection travels from the live terminal resource and from nowhere else; the locked
+    // area it carries is the page's own, never a second source of report content.
+    expect(scanPage).toMatch(/<ScanPreview\s+preview=\{terminal\.preview\}/);
+    expect(scanPage).toContain("readReport");
     expect(page).not.toContain("ReportView");
     expect(page).toContain("router.push(`/scans/");
     expect(page).not.toContain("preview-fixture");
@@ -296,6 +311,82 @@ describe("motion, focus and print", () => {
     expect(presenter).not.toMatch(/>\s*Stampa\s*</);
     expect(presenter).toContain("Scarica report (PDF)");
     expect(presenter).toContain("/report.pdf");
+  });
+});
+
+describe("the unlock funnel", () => {
+  it("resolves the commercial capability on the server, never inside a component", () => {
+    expect(scanRoute).toContain("readCheckoutCapability");
+    expect(checkoutCapability).toContain("env.SCAN_CHECKOUT_PROVIDER");
+    // The environment is not an input: a preview deployment and a production one answer the same.
+    // The check is on the read, not on the word: the module documents why it does not make one.
+    expect(checkoutCapability).not.toMatch(/\.NODE_ENV/);
+    // The shipped registry is closed and total, and it is the only place a provider is named: the
+    // shared contract carries no host, no credential and no environment pairing, so nothing it
+    // exports can point a client at a payment endpoint.
+    expect(checkout).toContain("CHECKOUT_PROVIDER_REGISTRY");
+    expect(checkout).toContain('status: "unavailable"');
+    expect(checkout).toContain("none: false");
+    expect(checkout).toContain("paddle: true");
+    expect(checkout).not.toMatch(/https?:\/\//i);
+    expect(checkout).not.toMatch(/paddle\.com|api\.paddle|sandbox-api/i);
+    expect(checkout).not.toMatch(/\bapiKey\b|\bwebhookSecret\b|\bpriceId\b|\bBearer\b/);
+    // The control is inert until a capability says otherwise, and it starts nothing on its own.
+    expect(preCheckout).toContain('"Pagamento non ancora disponibile"');
+    expect(preCheckout).toContain("disabled={!payable}");
+    expect(preCheckout).not.toMatch(/window\.open|location\.href|fetch\(/);
+    for (const source of [preCheckout, scanPage, unlockPanel, authDialog])
+      expect(source).not.toMatch(/paddle|stripe|paypal/i);
+  });
+
+  it("never stores the address, the code or the session in the browser", () => {
+    for (const source of [authClient, authDialog, scanPage, unlockPanel, funnel]) {
+      // The check is on the access, not on the word: each module documents what it never writes,
+      // and a comment cannot store anything.
+      expect(source).not.toMatch(/localStorage\s*[.[]|sessionStorage\s*[.[]/);
+      expect(source).not.toMatch(/document\.cookie/);
+    }
+  });
+
+  it("claims the scan with the session alone, and never with an identity", () => {
+    // The body is empty on purpose: the account comes from the session cookie and the anonymous
+    // proof from the scoped cookie, so neither is ever composed by this code.
+    expect(authClient).toMatch(/\/claim`,\s*\{\},/);
+    for (const source of [authClient, authDialog, scanPage, unlockPanel]) {
+      expect(source).not.toContain("accountId");
+      expect(source).not.toContain("clientScopeHash");
+      expect(source).not.toMatch(/\bsubject\b/);
+    }
+  });
+
+  it("keeps the locked area decorative and free of report content", () => {
+    // The placeholders are empty elements with percentage widths: a bar has no text to leak, and
+    // the paragraph that explains the block to a screen reader is the only sentence in the area.
+    expect(unlockPanel).toContain('aria-hidden="true"');
+    expect(unlockPanel).toContain("nb-skeleton");
+    expect(unlockPanel).toContain("sr-only");
+    expect(globals).toContain(".nb-skeleton-wide");
+    expect(globals).toContain("inline-size: 64%");
+    // The blur is not a filter over delivered content: no blur, and no blurred shadow anywhere.
+    expect(globals).not.toMatch(/filter:\s*blur/);
+    expect(globals).not.toMatch(/backdrop-filter/);
+    expect(unlockPanel).not.toContain("dangerouslySetInnerHTML");
+  });
+
+  it("composes the price and the durations from the shared commercial contract", () => {
+    expect(unlockPanel).toContain("FULL_REPORT_PRODUCT.priceDisplay");
+    expect(unlockPanel).toContain("REPORT_UNLOCKED_AVAILABILITY_DAYS");
+    expect(scanPreview).toContain("REPORT_FREE_PREVIEW_DAYS");
+    expect(commercial).toContain('PRODUCT_PRICE_DISPLAY = "€8,90"');
+    // The page and the dialog compose no amount and no duration of their own.
+    expect(scanPage).not.toContain("€8,90");
+    expect(authDialog).not.toContain("€");
+  });
+
+  it("prints the projection as a projection, never as the complete report", () => {
+    expect(globals).toContain("@media print");
+    expect(globals).toContain(".nb-locked-fade,\n  .nb-locked-rows");
+    expect(globals).toContain(".nb-dialog-backdrop {\n    display: none;");
   });
 });
 

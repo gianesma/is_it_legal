@@ -1,5 +1,12 @@
 import { z } from "zod";
+import {
+  PRODUCT_CURRENCY,
+  PRODUCT_PRICE_DISPLAY,
+  PRODUCT_PRICE_MINOR_UNITS,
+  fullReportProductCodeSchema,
+} from "./commercial.js";
 import { scanRequestSchema, scanReportSchema } from "./domain.js";
+import { reportPreviewSchema } from "./report-preview.js";
 import {
   idempotencyKeySchema,
   managedScanJobSchema,
@@ -35,6 +42,11 @@ const common = {
   updatedAt: z.iso.datetime(),
   attempt: managedScanJobSchema.shape.attempt,
 };
+/**
+ * The complete-report resource. It is produced by exactly one surface — `GET
+ * /api/v1/scans/{id}/report` — and only after the ownership *and* entitlement policy allowed it.
+ * It is never the answer of a status read, so an anonymous caller can never receive it.
+ */
 export const scanResourceV1Schema = z
   .discriminatedUnion("status", [
     z.strictObject({
@@ -86,6 +98,77 @@ export const scanResourceV1Schema = z
       context.addIssue({ code: "custom", message: "Invalid report reference" });
   });
 
+/**
+ * The status resource: the contract of `GET /api/v1/scans/{id}` and the only terminal payload an
+ * unauthenticated or unentitled caller ever sees. A terminal scan carries a free `preview` and
+ * never a `report`; the two shapes have no field in common, so no presenter can accidentally read
+ * one where the other is expected.
+ */
+export const scanStatusV1Schema = z
+  .discriminatedUnion("status", [
+    z.strictObject({
+      ...common,
+      status: z.literal("queued"),
+      phase: z.literal("waiting"),
+      attempt: z.literal(0),
+    }),
+    z.strictObject({
+      ...common,
+      status: z.literal("running"),
+      phase: runningScanPhaseSchema,
+      attempt: common.attempt.min(1),
+    }),
+    z.strictObject({
+      ...common,
+      status: z.literal("completed"),
+      phase: z.literal("completed"),
+      attempt: common.attempt.min(1),
+      preview: reportPreviewSchema,
+    }),
+    z.strictObject({
+      ...common,
+      status: z.literal("partial"),
+      phase: z.literal("completed"),
+      attempt: common.attempt.min(1),
+      preview: reportPreviewSchema,
+    }),
+    z.strictObject({
+      ...common,
+      status: z.literal("failed"),
+      phase: runningScanPhaseSchema,
+      attempt: common.attempt.min(1),
+      error: publicScanErrorSchema,
+    }),
+  ])
+  .superRefine((scan, context) => {
+    if (Date.parse(scan.updatedAt) < Date.parse(scan.createdAt))
+      context.addIssue({ code: "custom", message: "Invalid scan timestamps" });
+    if (scan.status === "failed" && scan.error.phase !== scan.phase)
+      context.addIssue({ code: "custom", message: "Invalid error phase" });
+    if (
+      (scan.status === "completed" || scan.status === "partial") &&
+      (scan.preview.status !== scan.status || scan.preview.catalogVersion !== scan.catalogVersion)
+    )
+      context.addIssue({ code: "custom", message: "Invalid preview reference" });
+  });
+
+/**
+ * The deliberate refusal of a complete report. The body is minimal and stable on purpose: it names
+ * the product and its canonical price and nothing else — no provider, no checkout URL, no reason
+ * that would distinguish a missing entitlement from an expired or a revoked one.
+ */
+export const reportLockedV1Schema = z.strictObject({
+  apiVersion: z.literal(SCAN_API_VERSION),
+  code: z.literal("report_locked"),
+  status: z.literal(402),
+  productCode: fullReportProductCodeSchema,
+  price: z.strictObject({
+    currency: z.literal(PRODUCT_CURRENCY),
+    minorUnits: z.literal(PRODUCT_PRICE_MINOR_UNITS),
+    display: z.literal(PRODUCT_PRICE_DISPLAY),
+  }),
+});
+
 export const validationFieldV1Schema = z.enum([
   "body",
   "url",
@@ -117,6 +200,11 @@ export const scanProblemDefinitionsV1 = Object.freeze({
     title: "Scansione non disponibile",
     detail: "La scansione richiesta non è disponibile.",
   },
+  authentication_required: {
+    status: 401,
+    title: "Autenticazione richiesta",
+    detail: "Il report completo richiede una sessione autenticata.",
+  },
   internal_error: {
     status: 500,
     title: "Errore interno",
@@ -143,6 +231,7 @@ export const scanProblemCodeV1Schema = z.enum([
   "unsupported_catalog",
   "idempotency_conflict",
   "scan_not_found",
+  "authentication_required",
   "internal_error",
   "service_unavailable",
   "payload_too_large",
@@ -156,6 +245,7 @@ export const scanProblemV1Schema = z
     title: z.string(),
     status: z.union([
       z.literal(400),
+      z.literal(401),
       z.literal(404),
       z.literal(409),
       z.literal(413),
@@ -206,13 +296,38 @@ export const createScanResponseV1Schema = z.union([
   }),
   problemResponse.refine((response) => response.status !== 404, "Invalid creation status"),
 ]);
+/**
+ * The refusal of a complete report is not an RFC 7807 problem: its body is a deliberately minimal,
+ * stable object naming only the product and its canonical price, so it is modelled separately
+ * instead of being forced into a shape that would require a title, a detail and a status union.
+ */
+export const reportLockedResponseV1Schema = z.strictObject({
+  status: z.literal(402),
+  contentType: z.literal("application/json"),
+  body: reportLockedV1Schema,
+});
+
+/** Status reads never answer 402: they always carry a preview, so no entitlement is required. */
+export const readScanStatusResponseV1Schema = z.union([
+  z.strictObject({
+    status: z.literal(200),
+    contentType: z.literal("application/json"),
+    body: scanStatusV1Schema,
+  }),
+  // The status contract has no 402 member at all: it always carries a preview, so a refusal for
+  // missing entitlement simply cannot be expressed here.
+  problemResponse.refine((response) => response.status !== 409, "Invalid status read response"),
+]);
+
+/** Complete-report reads: 200 with the full resource, 401, 402 or a sanitized problem. */
 export const readScanResponseV1Schema = z.union([
   z.strictObject({
     status: z.literal(200),
     contentType: z.literal("application/json"),
     body: scanResourceV1Schema,
   }),
-  problemResponse.refine((response) => response.status !== 409, "Invalid read status"),
+  reportLockedResponseV1Schema,
+  problemResponse.refine((response) => response.status !== 409, "Invalid report read response"),
 ]);
 export type CreateScanBodyV1 = z.input<typeof createScanBodyV1Schema>;
 export type CreateScanHeadersV1 = z.infer<typeof createScanHeadersV1Schema>;
@@ -222,3 +337,7 @@ export type ScanProblemCodeV1 = z.infer<typeof scanProblemCodeV1Schema>;
 export type ValidationFieldV1 = z.infer<typeof validationFieldV1Schema>;
 export type CreateScanResponseV1 = z.infer<typeof createScanResponseV1Schema>;
 export type ReadScanResponseV1 = z.infer<typeof readScanResponseV1Schema>;
+export type ScanStatusV1 = z.infer<typeof scanStatusV1Schema>;
+export type ReadScanStatusResponseV1 = z.infer<typeof readScanStatusResponseV1Schema>;
+export type ReportLockedV1 = z.infer<typeof reportLockedV1Schema>;
+export type ReportLockedResponseV1 = z.infer<typeof reportLockedResponseV1Schema>;

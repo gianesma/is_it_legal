@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import {
   canonicalSubmissionKey,
+  checkoutIntentSchema,
   managedScanJobSchema,
   opaqueJobIdSchema,
+  reportEntitlementSchema,
 } from "@site-compliance/shared";
-import type { ManagedScanJob } from "@site-compliance/shared";
+import type { CheckoutIntent, ManagedScanJob, ReportEntitlement } from "@site-compliance/shared";
 
 export class DatabaseOperationError extends Error {
   constructor(
@@ -61,6 +63,60 @@ export function decodeJobRow(input: unknown): ManagedScanJob {
     } else if (input.ownership_token != null || input.lease_expires_at != null)
       throw new DatabaseOperationError();
     return job;
+  } catch {
+    throw new DatabaseOperationError();
+  }
+}
+
+/**
+ * The stored purchase attempt, read back through the closed schema. The provider's identifier is
+ * optional in the column and required by the two states that hold one, so a row contradicting that
+ * invariant fails here instead of being read as a state it can never legally be in.
+ */
+export function decodeCheckoutIntentRow(input: unknown): CheckoutIntent {
+  try {
+    if (!isRow(input)) throw new DatabaseOperationError();
+    return checkoutIntentSchema.parse({
+      id: input.id,
+      accountId: input.account_id,
+      scanId: input.scan_id,
+      productCode: input.product_code,
+      provider: input.provider,
+      status: input.status,
+      providerTransactionId: input.provider_transaction_id ?? null,
+      errorCode: input.error_code ?? null,
+      createdAt: timestamp(input.created_at),
+      updatedAt: timestamp(input.updated_at),
+      expiresAt: timestamp(input.expires_at),
+    });
+  } catch {
+    throw new DatabaseOperationError();
+  }
+}
+
+/**
+ * Every entitlement read must project the resolved state with `ENTITLEMENT_STATE_SQL`, so the
+ * three observable states are decided once, by the database clock, in a single place. There is
+ * deliberately no fallback: a row that arrives without a resolved state fails the closed schema
+ * and is reported as a database operation error rather than being read as active.
+ */
+export function decodeEntitlementRow(input: unknown): ReportEntitlement {
+  try {
+    if (!isRow(input)) throw new DatabaseOperationError();
+    return reportEntitlementSchema.parse({
+      id: input.id,
+      accountId: input.account_id,
+      scanId: input.scan_id,
+      productCode: input.product_code,
+      state: input.state,
+      grantedAt: timestamp(input.granted_at),
+      expiresAt: input.expires_at == null ? null : timestamp(input.expires_at),
+      revokedAt: input.revoked_at == null ? null : timestamp(input.revoked_at),
+      provider: input.provider,
+      externalReference: input.external_reference ?? null,
+      createdAt: timestamp(input.created_at),
+      updatedAt: timestamp(input.updated_at),
+    });
   } catch {
     throw new DatabaseOperationError();
   }

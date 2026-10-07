@@ -79,11 +79,13 @@ function harness(overrides: Json = {}): Harness {
   const entry: ScanApiPoolEntry = {
     application: {
       submit: (input) => application.submit(input),
-      read: (id, clientScopeHash) => application.read(id, clientScopeHash),
+      readStatus: (principal, id) => application.readStatus(principal, id),
+      readReport: (principal, id) => application.readReport(principal, id),
     },
     // Stands in for the shared pool: the library's own adapter, never a connection. The cast is the
     // price of a fake that is deliberately not a pg Pool.
     pool: memoryAdapter(db) as unknown as ScanApiPoolEntry["pool"],
+    repository,
     accounts: {
       resolveAccount: (identity) => application.resolveAccount(identity),
       claimAnonymousScan: (input) => application.claimAnonymousScan(input),
@@ -97,7 +99,7 @@ function harness(overrides: Json = {}): Harness {
       AUTH_SECRET: SECRET,
       AUTH_PUBLIC_URL: PUBLIC_URL,
       AUTH_TRUSTED_ORIGINS: ADMIN_ORIGIN,
-      AUTH_EMAIL_PROVIDER: "capture",
+      AUTH_EMAIL_PROVIDER: "none",
       // The origin budget is shared by every operation of a harness; its own test configures it
       // tightly, while every other flow keeps it wide so it never interferes.
       AUTH_RATE_LIMIT_MAX_REQUESTS: "1000",

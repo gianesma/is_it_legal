@@ -31,15 +31,29 @@ const request = (value?: string) => ({
   headers: new Headers(value ? { Cookie: `scan_client=${value}` } : {}),
   body: null,
 });
+const absent = { ok: false as const, error: publicScanError("not_found", "waiting"), fields: [] };
 function gate(value = job): ScanApiGate {
   return {
     isEnabled: () => true,
+    // No session in this suite: every caller is the anonymous scope of its cookie, exactly as the
+    // real gate behaves when authentication is not part of the request.
+    resolveAccountId: async () => null,
     loadApplication: async () => ({
       submit: vi.fn(),
-      read: async (id, scope) =>
-        id === value.id && scope === owner
-          ? { ok: true, value }
-          : { ok: false, error: publicScanError("not_found", "waiting"), fields: [] },
+      readStatus: async () => absent,
+      // The PDF handler reads the complete report through the same gated method as the JSON
+      // surface: a caller without the owning scope, and a scan without a stored report, are both
+      // the same non-enumerable not-found.
+      readReport: async (principal, id) =>
+        id === value.id &&
+        principal.kind === "anonymous" &&
+        principal.clientScopeHash === owner &&
+        value.report
+          ? {
+              ok: true as const,
+              value: { outcome: "unlocked" as const, job: value, report: value.report },
+            }
+          : absent,
     }),
   };
 }

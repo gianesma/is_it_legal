@@ -4,11 +4,12 @@ import { authConfigFromEnv, allowedOrigins } from "./config";
 import type { AuthConfig, EnabledAuthConfig } from "./config";
 import { createMemoryCodeThrottle } from "./code-throttle";
 import type { CodeThrottle } from "./code-throttle";
-import { createCapturingEmailSender } from "./email-sender";
+import { AuthenticationEmailError, createUnavailableEmailSender } from "./email-sender";
 import type { AuthenticationEmailSender } from "./email-sender";
 import { opaqueKey } from "./keys";
-import { createAuthLogger, consoleAuthLogSink } from "./log";
+import { createAuthLogger, consoleAuthLogSink, logEmailDelivery } from "./log";
 import type { AuthLogSink } from "./log";
+import { createResendEmailSender } from "./resend-email-sender";
 
 /** Where the public authentication routes are mounted; every cookie and link is bound to it. */
 export const AUTH_BASE_PATH = "/api/v1/auth";
@@ -119,11 +120,38 @@ async function buildAuthentication(
           // must fail loudly here rather than silently deliver a message.
           if (type !== "sign-in")
             throw new Error("Unsupported authentication code type for delivery");
-          await sender.sendAuthenticationCode({
-            recipient: email,
-            code: otp,
-            expiresAt: new Date(now() + config.codeTtlSeconds * 1000).toISOString(),
-            idempotencyKey: opaqueKey(config.secret, "code-delivery", `${email}\u0000${otp}`),
+          const startedAt = now();
+          try {
+            await sender.sendAuthenticationCode({
+              recipient: email,
+              code: otp,
+              expiresAt: new Date(now() + config.codeTtlSeconds * 1000).toISOString(),
+              // Derived from the address and the code this issuance generated: the same issuance
+              // always yields the same key, a new code always yields a new one, and the digest is
+              // one-way, so the key names a delivery without carrying it.
+              idempotencyKey: opaqueKey(config.secret, "code-delivery", `${email}\u0000${otp}`),
+            });
+          } catch (error) {
+            // The only record of a failed delivery, and the reason the client's answer can stay
+            // generic: the code is logged, the message, the address and the provider's own answer
+            // never are. A sender that throws anything else is reported as an unavailable one.
+            const failure =
+              error instanceof AuthenticationEmailError
+                ? error
+                : new AuthenticationEmailError("unavailable");
+            logEmailDelivery(logSink, {
+              outcome: "failed",
+              code: failure.code,
+              durationMs: now() - startedAt,
+            });
+            // Rethrown contentless: the library logs a sanitized form and answers its own
+            // generic response, so nothing about this failure reaches the caller.
+            throw failure;
+          }
+          logEmailDelivery(logSink, {
+            outcome: "sent",
+            code: "none",
+            durationMs: now() - startedAt,
           });
         },
       }),
@@ -133,9 +161,24 @@ async function buildAuthentication(
 
 type AuthenticationInstance = Awaited<ReturnType<typeof buildAuthentication>>;
 
+/**
+ * The adapter the validated configuration asks for, and the only place the choice is made. The
+ * branch that sends is reachable only through credentials that were validated before this
+ * function ran; a configuration without a provider gets an adapter that refuses every delivery
+ * instead of one that would silently succeed.
+ */
+function createConfiguredEmailSender(config: EnabledAuthConfig): AuthenticationEmailSender {
+  if (config.email.provider === "resend")
+    return createResendEmailSender({ apiKey: config.email.apiKey, from: config.email.from });
+  return createUnavailableEmailSender("no_provider");
+}
+
 export interface AuthCompositionDeps {
   env?(): unknown;
-  /** Delivery port; tests inject the capturing adapter. Nothing else is wired to a route. */
+  /**
+   * Delivery port, injected by tests — the capturing adapter and nothing else, since it is not
+   * selectable from the environment. Production composes the adapter the configuration names.
+   */
   sender?: AuthenticationEmailSender;
   logSink?: AuthLogSink;
   now?(): number;
@@ -148,7 +191,7 @@ async function buildRuntime(deps: AuthCompositionDeps): Promise<AuthRuntime> {
   const config = authConfigFromEnv(readEnv());
   if (!config.enabled) throw new Error("Authentication is disabled");
   const now = deps.now ?? Date.now;
-  const sender = deps.sender ?? createCapturingEmailSender();
+  const sender = deps.sender ?? createConfiguredEmailSender(config);
   const logSink = deps.logSink ?? consoleAuthLogSink;
   const loadSharedEntry =
     deps.loadSharedEntry ??

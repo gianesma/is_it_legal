@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { managedScanJobSchema, publicScanError } from "@site-compliance/shared";
 import type { ManagedScanJob } from "@site-compliance/shared";
-import type { ApplicationResult } from "@site-compliance/scanner-core/application";
+import type {
+  ApplicationResult,
+  ReportRead,
+  ScanStatusRead,
+} from "@site-compliance/scanner-core/application";
 import {
   createScanApplication,
   ScanExecutionError,
@@ -64,7 +68,8 @@ const TEST_COOKIE_B = "B".repeat(43);
 
 function makeApplication(): ScanApiApplication & {
   submit: ReturnType<typeof vi.fn>;
-  read: ReturnType<typeof vi.fn>;
+  readStatus: ReturnType<typeof vi.fn>;
+  readReport: ReturnType<typeof vi.fn>;
 } {
   return {
     submit: vi.fn(
@@ -73,14 +78,25 @@ function makeApplication(): ScanApiApplication & {
         value: { job: queuedJob, reused: false },
       }),
     ),
-    read: vi.fn(async (id: unknown): Promise<ApplicationResult<ManagedScanJob>> => {
-      if (id === queuedJob.id) return { ok: true, value: queuedJob };
+    // A queued scan has no preview: the status read is exactly the job it always was.
+    readStatus: vi.fn(async (id: unknown): Promise<ApplicationResult<ScanStatusRead>> => {
+      if (id === queuedJob.id)
+        return {
+          ok: true,
+          value: { job: queuedJob, preview: null, decision: { outcome: "locked", reason: "none" } },
+        };
       return {
         ok: false,
         error: publicScanError("not_found", "waiting"),
         fields: ["id"],
       };
     }),
+    // The complete report is denied by default: a fake that answered it would hide the policy.
+    readReport: vi.fn(async (): Promise<ApplicationResult<ReportRead>> => ({
+      ok: false,
+      error: publicScanError("not_found", "waiting"),
+      fields: [],
+    })),
   };
 }
 
@@ -89,18 +105,22 @@ function makeHandlers(
     enabled?: boolean;
     application?: ScanApiApplication | null;
     secureCookie?: boolean;
+    /** The account a verified session would resolve to; null keeps every caller anonymous. */
+    accountId?: string | null;
   } = {},
 ) {
   const application = options.application === undefined ? makeApplication() : options.application;
   const loadApplication = vi.fn(async () => application);
+  const resolveAccountId = vi.fn(async () => options.accountId ?? null);
   const handlers = createScanApiHandlers(
     {
       isEnabled: () => options.enabled ?? true,
       loadApplication,
+      resolveAccountId,
     },
     { secureCookie: () => options.secureCookie ?? false },
   );
-  return { handlers, loadApplication };
+  return { handlers, loadApplication, resolveAccountId };
 }
 
 /** Real application over the in-memory repository: exercises scope and idempotency end to end. */
@@ -119,9 +139,11 @@ function realHandlers() {
   });
   return createScanApiHandlers({
     isEnabled: () => true,
+    resolveAccountId: async () => null,
     loadApplication: async () => ({
       submit: (input) => application.submit(input),
-      read: (id, clientScopeHash) => application.read(id, clientScopeHash),
+      readStatus: (principal, id) => application.readStatus(principal, id),
+      readReport: (principal, id) => application.readReport(principal, id),
     }),
   });
 }
@@ -175,7 +197,7 @@ describe("gating", () => {
     const { handlers, loadApplication } = makeHandlers({ enabled: false });
     for (const response of [
       await handlers.create(postRequest(validBody)),
-      await handlers.read(postRequest("", {}, TEST_COOKIE_A), "scan-1"),
+      await handlers.readStatus(postRequest("", {}, TEST_COOKIE_A), "scan-1"),
     ]) {
       expect(response.status).toBe(404);
       expect(await response.text()).toBe("");
@@ -193,7 +215,7 @@ describe("gating", () => {
     const { handlers } = makeHandlers({ application: null });
     for (const response of [
       await handlers.create(postRequest(validBody)),
-      await handlers.read(postRequest("", {}, TEST_COOKIE_A), "scan-1"),
+      await handlers.readStatus(postRequest("", {}, TEST_COOKIE_A), "scan-1"),
     ]) {
       expect(response.status).toBe(503);
       const body = await response.json();
@@ -422,7 +444,7 @@ describe("anonymous client identity", () => {
     const responses = [
       await handlers.create(postRequest(validBody)),
       await handlers.create(postRequest("x".repeat(MAX_SCAN_API_BODY_BYTES + 1))),
-      await handlers.read(postRequest("", {}, TEST_COOKIE_A), "scan-1"),
+      await handlers.readStatus(postRequest("", {}, TEST_COOKIE_A), "scan-1"),
     ];
     for (const response of responses) {
       const text = await response.text();
@@ -464,7 +486,7 @@ describe("client-scoped idempotency and ownership", () => {
     const created = await handlers.create(postRequest(validBody, { "Idempotency-Key": "k" }));
     const ownerToken = cookieTokenOf(created);
     const id: string = (await created.json()).scanId;
-    const owned = await handlers.read(postRequest("", {}, ownerToken), id);
+    const owned = await handlers.readStatus(postRequest("", {}, ownerToken), id);
     expect(owned.status).toBe(200);
     expect(await owned.json()).toMatchObject({ apiVersion: "v1", id, status: "queued" });
     for (const request of [
@@ -472,7 +494,7 @@ describe("client-scoped idempotency and ownership", () => {
       postRequest("", {}),
       postRequest("", {}, "malformed"),
     ]) {
-      const denied = await handlers.read(request, id);
+      const denied = await handlers.readStatus(request, id);
       expect(denied.status).toBe(404);
       expect(await denied.json()).toMatchObject({ code: "scan_not_found" });
     }
@@ -480,13 +502,13 @@ describe("client-scoped idempotency and ownership", () => {
 
   it("returns 400 with a scanId field for a malformed id", async () => {
     const application = makeApplication();
-    application.read = vi.fn(async (): Promise<ApplicationResult<ManagedScanJob>> => ({
+    application.readStatus = vi.fn(async (): Promise<ApplicationResult<ScanStatusRead>> => ({
       ok: false,
       error: publicScanError("invalid_input", "waiting"),
       fields: ["id"],
     }));
     const { handlers } = makeHandlers({ application });
-    const response = await handlers.read(postRequest("", {}, TEST_COOKIE_A), "bad id!");
+    const response = await handlers.readStatus(postRequest("", {}, TEST_COOKIE_A), "bad id!");
     expect(response.status).toBe(400);
     const body = await response.json();
     expect(body.errors).toEqual([{ field: "scanId", code: "invalid" }]);
@@ -494,8 +516,8 @@ describe("client-scoped idempotency and ownership", () => {
 
   it("GET never sets a cookie and unknown ids stay indistinguishable", async () => {
     const handlers = realHandlers();
-    const missing = await handlers.read(postRequest("", {}, TEST_COOKIE_A), "missing");
-    const unknownScope = await handlers.read(postRequest("", {}, TEST_COOKIE_B), "missing");
+    const missing = await handlers.readStatus(postRequest("", {}, TEST_COOKIE_A), "missing");
+    const unknownScope = await handlers.readStatus(postRequest("", {}, TEST_COOKIE_B), "missing");
     expect(missing.status).toBe(404);
     expect(unknownScope.status).toBe(404);
     expect(await missing.text()).toBe(await unknownScope.text());
@@ -513,7 +535,7 @@ describe("redaction and observability", () => {
     const responses = [
       await handlers.create(postRequest(validBody)),
       await handlers.create(postRequest("x".repeat(MAX_SCAN_API_BODY_BYTES + 1))),
-      await handlers.read(postRequest("", {}, TEST_COOKIE_A), "scan-1"),
+      await handlers.readStatus(postRequest("", {}, TEST_COOKIE_A), "scan-1"),
     ];
     for (const response of responses) {
       expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -531,7 +553,7 @@ describe("redaction and observability", () => {
     });
     const { handlers } = makeHandlers({ application });
     await handlers.create(postRequest(validBody, {}, TEST_COOKIE_A));
-    await handlers.read(postRequest("", {}, TEST_COOKIE_A), "scan-1");
+    await handlers.readStatus(postRequest("", {}, TEST_COOKIE_A), "scan-1");
     expect(errorSpy).not.toHaveBeenCalled();
     expect(infoSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();

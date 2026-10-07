@@ -161,6 +161,24 @@ Non è un punteggio. Anche con massimo `none_detected`, inconcludenza/errori/man
 e avvisi geografici restano visibili. Le limitazioni generali dell'audit restano
 sempre nel report, anche se non ci sono esiti non determinabili.
 
+## Preview gratuita e stato commerciale
+
+La proiezione gratuita di una scansione terminale (`reportPreviewSchema`) è un
+riepilogo aggregato, non un secondo modello di conformità: messaggio e
+limitazioni sono costanti canoniche, i conteggi sono quelli esclusivi per esito e
+la loro somma è `totalChecks`, e nessun valore della proiezione deriva dal testo
+del report o identifica una singola regola. Un conteggio o un rischio massimo non
+diventano un punteggio di legalità: `no_concern_observed` in preview significa
+soltanto che i controlli applicati non hanno prodotto rilievi, e la copertura
+parziale prevale su ogni lettura positiva.
+
+Il campo `commercial` (`"locked"` oppure `"unlocked"`) è uno stato di accesso,
+non un esito: non modifica valutazioni, conteggi, rischio o limitazioni, e gli
+stessi report restano identici con o senza entitlement attivo. La preview non è
+un verdetto, una certificazione o una consulenza legale, e poterla leggere non
+cambia il significato dei controlli che riassume. La policy di accesso e il
+catalogo commerciale sono descritti in [product-scope.md](product-scope.md).
+
 ## Evidenze HTML statiche 1.0.0
 
 ### Selezione documentale multipagina

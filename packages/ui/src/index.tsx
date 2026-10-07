@@ -3,6 +3,7 @@ import type {
   HTMLAttributes,
   InputHTMLAttributes,
   ReactNode,
+  Ref,
   SelectHTMLAttributes,
 } from "react";
 
@@ -43,6 +44,12 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: keyof typeof buttonVariants;
   size?: keyof typeof buttonSizes;
   loading?: boolean;
+  /**
+   * React 19 hands `ref` to a function component as an ordinary prop, so no `forwardRef` is
+   * needed: it travels with the rest and lands on the real button. The funnel uses it to return
+   * focus to the call to action when the dialog closes.
+   */
+  ref?: Ref<HTMLButtonElement> | undefined;
 }
 
 export function Button({

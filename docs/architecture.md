@@ -1,7 +1,8 @@
 # Architettura
 
 Il [contratto HTTP scansioni v1](scan-api-v1.md) definisce DTO e presenter puri
-per gli endpoint futuri. Nessuna route è attiva e nessuna API è collegata al database.
+per gli endpoint v1, implementati in `apps/web` ma disabilitati per default e
+collegati a PostgreSQL solo quando abilitati.
 
 ## Confini e dipendenze
 
@@ -664,7 +665,9 @@ Web/API restano separati da collector e rete. Nessuna AI nel runtime.
 La fondazione provider-neutral di account e proprietà è arrivata con un incremento
 dedicato: nessun pagamento o entitlement commerciale, nessun attributo del
 provider. L'autenticazione è stata aggiunta sopra questa fondazione come
-adapter, in un incremento successivo (vedi "Autenticazione senza password").
+adapter, in un incremento successivo (vedi "Autenticazione senza password");
+l'entitlement del report è arrivato dopo ancora (vedi "Preview gratuita ed
+entitlement del report"), sempre neutro rispetto al provider di pagamento.
 
 `shared/account.ts` definisce l'identificatore interno opaco, l'identità esterna
 `(provider, subject)` e gli esiti strutturati e sanificati di creazione,
@@ -676,16 +679,19 @@ L'identità esterna è un fatto di risoluzione, non un attributo del job.
 `clientScopeHash`, oppure account con `accountId` — e la **singola** funzione di
 policy `canAccessScan(principal, ownership)`. Un anonimo raggiunge esattamente il
 proprio ambito purché il job non sia posseduto; un account raggiunge solo i job
-che possiede. La decisione di proprietà è centralizzata qui: le superfici future
-(report, PDF, JSON, prompt AI, dashboard account) chiameranno
-`application.readForPrincipal(principal, id)` invece di confrontare identificatori
+che possiede. La decisione di proprietà è centralizzata qui: `readForPrincipal`
+è la lettura generica per principal, e le superfici di stato e report
+(`readStatus`, `readReport`) la riusano invece di confrontare identificatori
 per conto proprio, così la regola non viene duplicata né divergente. L'esito di
 un diniego è sempre lo stesso `not_found`, senza distinguere "non esiste" da
 "non tuo".
 
-`createScanApplication` espone `readForPrincipal`, `resolveAccount`, `findAccount`
-e `claimAnonymousScan`; `read(id, clientScopeHash?)` resta il percorso HTTP attuale
-e non cambia comportamento. La claim sposta la proprietà di una scansione anonima
+`createScanApplication` espone `readForPrincipal`, `readStatus`, `readReport`,
+`authorizeReport`, `resolveAccount`, `findAccount` e `claimAnonymousScan`, più
+`grantReportEntitlement` e `revokeReportEntitlement` riservati al codice interno
+attendibile; `read(id, clientScopeHash?)` resta il percorso storico della
+fondazione e non è più esposto alle route. La claim sposta la proprietà di una
+scansione anonima
 verso un account: è atomica, idempotente, non modifica richiesta, stato, fase,
 report, lease, chiave idempotente o quota, è valida in ogni stato del ciclo di vita
 e non ammette trasferimenti successivi tra account. Dopo la claim l'accesso anonimo
@@ -724,6 +730,153 @@ nessun provider reale, nessuna email inviata. Configurazione disattivata per
 default e validata prima di aprire pool, socket o sender. Dettagli, dati personali
 conservati, protezioni, limiti residui e runbook di revoca in
 [authentication.md](authentication.md).
+
+### Preview gratuita ed entitlement del report
+
+`shared/report-preview.ts` definisce la proiezione gratuita chiusa
+(`reportPreviewSchema`, `strictObject` più refinement): `scanStatusV1Schema` non
+ha un campo `report`, quindi la route di stato non può serializzare il report
+completo per errore. `shared/commercial.ts` è il catalogo con una sola voce
+(`full_report_single_v1`, EUR, 890 unità minori, `€8,90`, una tantum, un solo
+report): prezzo e valuta servono soltanto alla presentazione e non sono mai
+accettati dal client. `shared/entitlement.ts` contiene l'unica decisione di
+accesso al contenuto completo, `decideReportAccess`: funzione pura e totale su
+principal, ownership ed entitlement, con esiti `denied`,
+`authentication_required`, `locked` (motivo `none`, `expired` o `revoked`) e
+`unlocked`. L'entitlement di un altro account non è soltanto ignorato: non viene
+proprio letto.
+
+L'application layer calcola la decisione una sola volta in `authorizeReport` e la
+espone come `readStatus` e `readReport`: la prima restituisce job, decisione e
+preview (solo per scansioni terminali), la seconda l'unione `ReportRead`, con il
+report completo solo in `unlocked`. `grantReportEntitlement` è l'unico ingresso
+di scrittura, rifiuta ogni prodotto diverso da quello del catalogo e resta
+raggiungibile soltanto da codice interno o da test: nessun endpoint pubblico,
+nessuna route di amministrazione o debug, nessun bypass su `NODE_ENV`, nessun
+endpoint che simuli il pagamento; un futuro webhook lo chiamerà dopo aver
+verificato la propria firma. Lo stato `expired` non è persistito: deriva dal
+clock PostgreSQL a ogni lettura, con lo stesso risultato osservabile di una
+revoca.
+
+Nel web `readFirst` prova i principal in ordine (account, poi anonimo), accetta
+il primo esito utile e ripete la lettura soltanto quando l'application risponde
+con il `not_found` non enumerabile; ogni altro esito è definitivo, quindi una
+scansione raggiunta dall'account non ricade mai su una prova più debole.
+`GET /api/v1/scans/{id}` e `GET /api/v1/scans/{id}/report` (con il PDF che riusa
+lo stesso handler) sono le due superfici HTTP; il seam account è
+`createAccountResolver`, importato dinamicamente dal gate web e neutro senza
+autenticazione. La persistenza è la migrazione 012, descritta in
+[database.md](database.md).
+
+### Checkout Paddle: intento, notifica verificata e concessione
+
+Il pagamento è l'unico percorso che può creare un entitlement, e quel percorso
+non passa dal browser. Un tentativo di acquisto è una riga scritta dal server
+_prima_ di chiamare il fornitore (`checkout_intents`, migrazione 013): account,
+scansione, prodotto, fornitore, stato, e — una volta sola — l'identificatore di
+transazione che il fornitore ha restituito. La riga è provider-neutral: nessuna
+colonna contiene un indirizzo, un profilo o un dato di pagamento, e le chiavi
+esterne verso account e scansioni sono `ON DELETE RESTRICT`, mai `CASCADE`, quindi
+un tentativo non può cancellare né essere cancellato con ciò che gli sta intorno.
+Gli stati sono sei (`pending`, `creating`, `ready`, `completed`, `failed`,
+`expired`) e la macchina è imposta dal database con un trigger, non solo dal
+codice: l'identità della riga è immutabile, `provider_transaction_id` si scrive una
+volta sola da `NULL` e non si cancella, e `ready`/`completed` sono gli unici stati
+che possono esistere con una transazione memorizzata.
+
+Una sola riga riutilizzabile per account, scansione e prodotto (indice unico
+`(account_id, scan_id, product_code)`): il secondo clic di un acquirente non apre
+un secondo tentativo, perché l'`INSERT` senza conflitto non restituisce riga e la
+richiesta viene risolta su quella esistente. L'identificatore di transazione è
+unico per fornitore, quindi due tentativi non possono rivendicare lo stesso
+pagamento. La finestra del tentativo (`CHECKOUT_INTENT_ATTEMPT_SECONDS`, 120
+secondi) è la vita del lock di creazione concorrente: finché una riga `creating` è
+più giovane, una seconda richiesta riceve "già in elaborazione"; oltre quella
+finestra l'esito è sconosciuto e la riga diventa ambigua invece di essere
+ritentata. Account e scansione di una concessione si leggono sempre dalla riga
+interna, mai dalla custom data della notifica.
+
+`POST /api/v1/scans/{scanId}/checkout` (`lib/checkout/checkout-api.ts`) è la metà
+server-side di un acquisto, nell'ordine esatto del contratto: configurazione
+validata; corpo letto e limitato (il contratto è l'oggetto vuoto — chiave
+presente è rifiuto, non campo ignorato); account risolto dalla sessione
+verificata; scansione dalla rotta; prodotto dal catalogo; entitlement già attivo
+risposto `already_unlocked` senza aprire alcun tentativo; tentativo aperto o
+riusato; **commit** dello stato `creating`; e solo allora la chiamata al
+fornitore, una volta, senza ritentativi. L'entitlementId, l'account, la scansione
+e il prezzo non sono mai letti dal client. La risposta pubblica è
+`{apiVersion, status, transactionId, environment}`: nessuna chiave, nessun price
+ID, nessuna custom data, nessun URL di checkout, nessuna risposta del fornitore.
+
+`lib/checkout/paddle-client.ts` è l'unico codice del repository che possiede una
+credenziale Paddle o apre un socket verso il fornitore. Parla il protocollo
+ufficiale con primitive Node invece che con `@paddle/paddle-node-sdk` (3.10.0 al
+momento della scrittura): quel client non accetta un trasporto iniettato — costruisce
+il proprio e chiama il `fetch` globale, mentre ogni test di questo incremento deve
+girare a rete zero — e il suo verificatore di webhook confronta l'HMAC con un
+`===` e tiene solo l'ultimo `h1`, quindi non è né timing-safe né sicuro durante la
+rotazione del segreto, che sono precisamente le due proprietà richieste. Il
+protocollo è quindi implementato qui seguendo la documentazione pubblica di
+Paddle, e nessuna libreria non ufficiale è usata. Il client non segue un
+redirect (`redirect: "error"`: seguirne uno porterebbe la credenziale su un host
+che questo codice non ha scelto), non ritenta, legge al massimo 32 KiB, ha un
+timeout di 5 secondi, valida la risposta con schemi chiusi (stato `ready`, valuta
+del catalogo, nessuna ricorrenza né periodo di fatturazione, un solo item, il
+price ID configurato, quantità 1, custom data che nomina proprio questo
+tentativo) e classifica l'esito in tre valori chiusi: `created`, `rejected` (4xx:
+nulla è stato creato, il tentativo resta riutilizzabile) e `ambiguous` (timeout,
+connessione rifiutata, 5xx o corpo illeggibile: una transazione può esistere).
+
+`POST /api/v1/webhooks/paddle` (`lib/checkout/paddle-webhook.ts`) è l'unica
+superficie che può concedere un entitlement. Non richiede sessione, non richiede
+CSRF e non guarda cookie, origine o referrer: il suo chiamante è il fornitore, e
+l'autenticazione è interamente la firma sul corpo grezzo. L'ordine è il
+contratto: corpo grezzo letto una volta e limitato a 64 KiB prima di ogni altra
+cosa; `Paddle-Signature` verificata su quei byte esatti con confronto
+`timingSafeEqual` e senza uscita anticipata su **ogni** `h1` dell'header (durante
+una rotazione il fornitore firma con entrambi i segreti, ed entrambi sono
+candidati legittimi), tolleranza di 5 secondi come da SDK ufficiali; corpo
+analizzato solo dopo la verifica. Firma assente, malformata, scaduta o errata è
+un rifiuto, e nessun corpo non firmato raggiunge il database: il pool non viene
+nemmeno inizializzato. Un IP allowlist non è e non sarà un sostituto della firma.
+
+L'inbox (`paddle_webhook_events`) è append-only e conserva sei fatti —
+fornitore, event ID, tipo allowlisted, `occurred_at`, `received_at`, digest
+SHA-256 del corpo grezzo — più lo stato di elaborazione, l'istante della
+decisione e un codice di risultato sanitizzato. Il corpo non è conservato, e non
+esiste una colonna in cui potrebbe esserlo: niente email, indirizzo, nome,
+dati fiscali, metodo di pagamento, IP, custom data completa o errore del
+fornitore. La chiave primaria è `(provider, event_id)`, quindi il replay è deciso
+dalla riga già presente e non da una seconda concessione.
+
+La concessione avviene solo su `transaction.completed` e solo se tutte le
+condizioni coincidono: firma valida; event ID non già processato; tipo esatto;
+transaction ID uguale a quello memorizzato nell'intento; custom data che nomina
+l'intento atteso; intento `ready` o `completed`; codice prodotto canonico; account
+ancora proprietario della scansione; price ID esattamente quello configurato;
+quantità 1; transazione realmente riscossa (`paid` o `completed`); valuta EUR;
+nessun item ricorrente. L'importo non viene ricalcolato: la prova canonica è il
+price ID, e quando il payload espone il prezzo unitario questo deve valere
+esattamente 890 unità minori; dei totali calcolati dal fornitore si legge solo la
+valuta, perché l'imposta dipende dalla configurazione del merchant of record e
+ricalcolarla qui significherebbe inventare una formula fiscale. Nella stessa
+transazione PostgreSQL l'evento viene registrato in modo idempotente, l'intento
+bloccato e ricontrollato, l'entitlement concesso dal servizio esistente con
+provider `paddle` e riferimento esterno pari al transaction ID, l'intento portato
+a `completed` e l'evento marcato come processato: o tutto, o nulla. Un replay
+restituisce ciò che è già stato concluso; un evento valido ma non gestito è
+riconosciuto e ignorato senza concedere nulla; una notifica che anticipa il salvataggio
+dell'identificatore non viene registrata affatto, così il ritentativo del
+fornitore parte da uno stato pulito.
+
+Il browser non può concedere accesso: checkout aperto, callback JavaScript di
+successo, URL di ritorno, parametro di query o transaction ID inviato dal client
+non producono alcun effetto, perché nessuno di essi può produrre una firma valida
+e nessuno di essi è mai letto da questo percorso. Paddle.js non è ancora caricato
+e il checkout non si apre nel browser: questo incremento si ferma alla creazione
+server-side della transazione, e il pulsante resta inerte finché il prossimo non
+collega il client-side token. La matrice degli attori è in
+[security.md](security.md).
 
 ### Semantica terminale e copertura tecnica
 

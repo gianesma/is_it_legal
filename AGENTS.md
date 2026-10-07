@@ -13,7 +13,7 @@ integrazioni esterne o credenziali senza un compito che li richieda.
 
 ## Struttura
 
-- `apps/web`: Next.js App Router. Le route sono gusci sottili sopra la composizione in `src/lib/scan-api` e `src/lib/auth`; la seconda è disattivata per default e non esiste alcun provider email reale.
+- `apps/web`: Next.js App Router. Le route sono gusci sottili sopra la composizione in `src/lib/scan-api` e `src/lib/auth`; la seconda è disattivata per default. Con l'autenticazione attiva il fornitore email è un valore chiuso `none|resend`: `resend` invia davvero, `none` non invia nulla. Nessun invio reale è stato ancora eseguito né verificato.
 - `apps/worker`: processo Node separato; valida la configurazione, esegue un job offline, verifica la coda vuota ed esce. `worker:check` usa l'entry dedicata `check-entry.ts`: non legge `.env`, non importa daemon, health, executor o PostgreSQL e ignora le variabili daemon/rete, quindi resta offline e termina da qualsiasi directory.
 - `packages/shared`: schemi Zod, tipi derivati, URL ed environment.
 - `packages/scanner-core`: orchestrazione, trasporto HTTP Node protetto, collector di trasporto e HTML statico limitato.
@@ -244,16 +244,26 @@ solo nel formato stretto, ed è solo un'eco: mai usato come autorizzazione.
 
 La retention è un comando di manutenzione PostgreSQL separato
 (`pnpm --filter @site-compliance/database retention`), disabilitato per default e
-con dry-run a soli conteggi aggregati. Policy: `completed|partial` eliminati
-dopo 30 giorni, `failed` dopo 7, `queued|running` mai; contatori quota solo a
-fine finestra più margine; migration history mai toccata. Batch con
+con dry-run a soli conteggi aggregati. Policy: `completed|partial` senza
+entitlement eliminabili dopo 7 giorni da `finished_at`
+(`SCAN_RETENTION_UNPAID_REPORT_DAYS`, default 7, validato 1–3650; il vecchio
+`SCAN_RETENTION_COMPLETED_DAYS` da 30 giorni è sostituito e non più letto),
+`failed` dopo 7 con la propria policy separata, `queued|running` mai; contatori
+quota solo a fine finestra più margine; migration history mai toccata. Batch con
 `FOR UPDATE SKIP LOCKED`, selezione e cancellazione nella stessa transazione con
 ricontrollo di stato e cutoff sul clock PostgreSQL; sweep concorrenti sicuri.
 Cancellazione hard: report e idempotency record non recuperabili, GET → 404;
-nessuna archiviazione o legal hold. Log solo conteggi/durata/codici; pool chiuso
-ed uscita non-zero su errore. In produzione la retention è un requisito
-operativo schedulato esternamente: nessun processo periodico parte
-automaticamente da import/build/test.
+nessuna archiviazione o legal hold. La policy tiene conto degli entitlement:
+`SCAN_RETENTION_ENTITLEMENT_DAYS` (default 365, validato 1–3650) è il periodo
+acquistato di un entitlement attivo a partire dal grant; un entitlement scaduto
+vale il proprio `expires_at`, uno revocato la scadenza originariamente concessa
+(mai una cancellazione retroattiva), e nessuno stato scende sotto la finestra
+gratuita. Un entitlement di un altro account o scansione non protegge il report;
+le righe di entitlement sono eliminate nello stesso batch, prima della scansione
+(le foreign key sono RESTRICT), quindi nessun fallimento di chiave esterna. Log
+solo conteggi/durata/codici; pool chiuso ed uscita non-zero su errore. In
+produzione la retention è un requisito operativo schedulato esternamente:
+nessun processo periodico parte automaticamente da import/build/test.
 
 ## Quote distribuite sulla creazione
 
@@ -316,9 +326,10 @@ scansioni arbitrarie; nessuna API pubblica o scansione reale abilitata.
 
 Il principal è discriminato in shared/scan-ownership.ts: anonimo con
 `clientScopeHash` oppure account con `accountId`. `canAccessScan` è l'unica
-decisione di proprietà: le superfici future (report, PDF, JSON, prompt AI,
-dashboard account) passano da `application.readForPrincipal`, mai da confronti
-duplicati di identificatori. Ogni diniego è lo stesso `not_found`: non
+decisione di proprietà: le superfici (report, PDF, JSON, prompt AI) passano da
+`readStatus`/`readReport`, che applicano la policy condivisa e non confrontano mai
+identificatori per conto proprio; `readForPrincipal` resta la lettura generica con
+principal discriminato. Ogni diniego è lo stesso `not_found`: non
 distinguere "non esiste" da "non è tuo" e non enumerare job altrui. La claim
 (`application.claimAnonymousScan`) è atomica e idempotente, valida in ogni stato
 del ciclo di vita, non modifica richiesta, stato, fase, report, lease, chiave
@@ -339,9 +350,64 @@ prodotto **solo** da lì, dopo una verifica riuscita, tramite
 interpretato come identità e non va creata autenticazione fittizia altrove.
 L'email resta confinata nel namespace `auth_*` (migrazione 011): non copiarla in
 `scan_jobs`, report, log o metadati di pagamento, e non usarla come chiave di
-proprietà. Nessun provider email reale è configurato: l'unico adapter è quello
-catturante, iniettabile solo nei test. Dettagli e runbook in
+proprietà. La consegna dei codici passa dall'adapter Resend (`RESEND_API_KEY`,
+`AUTH_EMAIL_FROM`, endpoint fisso, `fetch` nativo iniettato nei test) solo se
+`AUTH_EMAIL_PROVIDER=resend`, obbligatorio in produzione con l'autenticazione
+attiva; con `none` la consegna fallisce con `no_provider` e il client non cambia
+risposta. L'adapter catturante esiste solo per dependency injection nei test e
+non è selezionabile dall'ambiente. Dettagli e runbook in
 `docs/authentication.md`.
+
+## Prodotto commerciale, preview gratuita ed entitlement del report
+
+Un solo prodotto iniziale, definito in `shared/commercial.ts` con codice stabile
+`full_report_single_v1`: acquisto una tantum, ambito `single_report`, EUR, `890`
+unità minori, presentazione `€8,90` IVA inclusa ove applicabile; niente
+abbonamento, crediti o rinnovo automatico. Il prezzo è descrittivo: nessun
+checkout, nessun fornitore di pagamento integrato, e prezzo, valuta e codice
+prodotto non sono mai letti dal client. `shared/report-preview.ts` definisce la
+preview gratuita: proiezione chiusa e canonica di una scansione terminale (host
+redatto, conteggi, copertura, messaggio canonico, limitazioni, disclaimer, flag
+commerciale) e unico payload terminale che la route di stato può restituire;
+titoli e ID di regola, motivazioni, evidenze, suggerimenti, fonti, URL osservati,
+prompt e testo del report non hanno alcun percorso verso di essa, e l'area
+bloccata della pagina è solo una presentazione di questo oggetto — nomi generici
+di sezione, conteggi consentiti, barre decorative `aria-hidden` — mai una copia
+nascosta del report: la redazione è lato server, la sfocatura è grafica.
+`shared/entitlement.ts` definisce l'entitlement provider-neutral (soli
+identificatori opachi, chiave provider e riferimento di transazione; nessun dato
+personale) e la decisione unica `decideReportAccess`: prova anonima = seguire la
+scansione e leggere la preview, proprietà = nulla da sola, entitlement attivo =
+contenuto completo e solo per l'account proprietario; `expired` è derivato dal
+clock PostgreSQL, mai memorizzato, e l'entitlement di un altro account non viene
+nemmeno letto. `authorizeReport` interroga il repository solo per l'account che
+possiede la scansione. La route `GET /api/v1/scans/{id}/report` e le superfici
+complete (vista report, PDF, JSON scaricato nel client, prompt AI) mappano tutte
+la stessa decisione tramite `readFirst`; `401` = serve una sessione, `402` =
+entitlement mancante, scaduto o revocato (corpo minimale `report_locked` con
+prodotto e prezzo di catalogo, `Cache-Control: no-store`), `404` = diniego non
+enumerabile. Nessun endpoint pubblico crea entitlement, nessuna route
+admin/debug, nessun bypass `NODE_ENV`, nessun endpoint di simulazione pagamento.
+
+Il funnel ha ora la sua interfaccia, in `apps/web/src/lib/scan-ui`: proiezione
+gratuita, invito, dialogo di accesso senza password nella stessa pagina, riscatto
+automatico della scansione anonima e schermata pre-checkout. Il flusso è uno state
+machine esplicito (`funnel.ts`) e ogni effetto parte da un passo, non da un
+insieme di booleani: il riscatto avviene una sola volta e la route resta
+idempotente. L'accesso non conserva nulla nel browser — indirizzo e codice vivono
+nei campi del form e nello stato del componente — e ogni rifiuto mostrato è una frase
+italiana di un set chiuso, senza fornitore, host, codice di stato o stack. La
+disponibilità del pagamento è una capability risolta sul server
+(`resolveCheckoutCapability`, registro chiuso con il solo `none`) e passata alla
+pagina come proprietà: senza fornitore il pulsante è inattivo e dice `Pagamento
+non ancora disponibile`. Non si simula un pagamento, non si crea un entitlement,
+non si inventa un URL. Paddle è l'incremento successivo; la preview gratuita dura
+7 giorni dalla conclusione ma il report completo non è compreso in quei giorni.
+L'unica email che il processo può inviare è il codice di accesso, e solo con
+`AUTH_EMAIL_PROVIDER=resend` e credenziali configurate: qui non esiste alcun
+percorso che invii email commerciali, e nessun invio reale è stato verificato.
+Dettagli in `docs/product-scope.md`, `docs/scan-api-v1.md`,
+`docs/scan-report-flow.md` e `docs/database.md`.
 
 ## graphify
 

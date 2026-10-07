@@ -1624,3 +1624,249 @@ body {
     inline-size: 100%;
   }
 }
+
+/* ===================================================================
+ * Unlock funnel — free preview, locked area, sign-in dialog, pre-checkout
+ *
+ * The locked area is decorative by construction: its bars are empty
+ * elements with percentage widths and no text, and the complete report
+ * was never sent to this browser. Nothing here hides delivered content,
+ * so a missing stylesheet would expose placeholders, never findings.
+ * =================================================================== */
+
+.nb-preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.nb-preview-retention {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 2px solid #000;
+}
+
+/* ------------------------------------------------------- The locked area */
+
+.nb-locked {
+  margin-top: 48px;
+}
+
+.nb-locked-index {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: 18px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nb-locked-item {
+  display: flex;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px;
+  border: 2px solid #000;
+  background: #fff;
+}
+
+.nb-locked-number {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border: 2px solid #000;
+  background: var(--nb-sage);
+  font-family: var(--font-display), sans-serif;
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+
+.nb-locked-item h3 {
+  margin: 0 0 6px;
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+
+.nb-locked-item p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.nb-locked-rows {
+  display: block;
+  margin-top: 14px;
+}
+
+.nb-skeleton {
+  display: block;
+  block-size: 10px;
+  margin-top: 8px;
+  border: 1px solid #000;
+  background: repeating-linear-gradient(90deg, #e4e7e3 0 14px, #f4f6f3 14px 28px);
+}
+
+.nb-skeleton-wide {
+  inline-size: 64%;
+}
+
+.nb-skeleton-narrow {
+  inline-size: 38%;
+}
+
+/* The decorative band under the last placeholders: it suggests that the
+ * composition continues, and it carries nothing at all. */
+.nb-locked-fade {
+  block-size: 72px;
+  margin-top: 18px;
+  border: 2px dashed #000;
+  background: linear-gradient(to bottom, #f4f6f3, #fff);
+}
+
+/* --------------------------------------------------------------- The CTA */
+
+.nb-cta {
+  margin-top: 40px;
+  padding: 28px;
+  border: 2px solid #000;
+  background: var(--nb-yellow);
+  box-shadow: 12px 12px 0 #000;
+  overflow-wrap: anywhere;
+}
+
+.nb-cta h2 {
+  margin: 0 0 16px;
+  font-size: clamp(1.6rem, 3vw, 2.4rem);
+}
+
+.nb-cta .nb-alert {
+  margin-bottom: 20px;
+  background: #fff;
+}
+
+.nb-cta .nb-button {
+  inline-size: 100%;
+  font-size: 1rem;
+}
+
+.nb-cta > p {
+  margin: 18px 0 0;
+  font-size: 0.95rem;
+}
+
+/* ------------------------------------------------------- The sign-in dialog */
+
+.nb-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(23, 30, 25, 0.55);
+  overflow-y: auto;
+}
+
+.nb-dialog {
+  position: relative;
+  inline-size: min(100%, 34rem);
+  padding: 28px;
+  border: 2px solid #000;
+  background: #fff;
+  box-shadow: 12px 12px 0 #000;
+  overflow-wrap: anywhere;
+}
+
+.nb-dialog h2 {
+  margin: 0 0 12px;
+  font-size: clamp(1.5rem, 3vw, 2.1rem);
+  overflow-wrap: anywhere;
+}
+
+.nb-dialog .nb-field {
+  margin-top: 16px;
+}
+
+.nb-dialog .nb-alert {
+  margin-top: 16px;
+}
+
+.nb-dialog-close {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+  inline-size: 3rem;
+  min-inline-size: 3rem;
+  padding: 0;
+  border-radius: 0;
+}
+
+.nb-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.nb-dialog-actions .nb-button {
+  flex: 1 1 auto;
+}
+
+/* ---------------------------------------------------------- Pre-checkout */
+
+.nb-checkout h2 {
+  margin-top: 12px;
+}
+
+.nb-checkout ul {
+  margin: 16px 0;
+}
+
+.nb-checkout .nb-button {
+  margin-top: 12px;
+}
+
+/* ------------------------------------------------------------ Small screens */
+
+@media (max-width: 480px) {
+  .nb-locked-item {
+    padding: 14px;
+  }
+  .nb-cta {
+    padding: 18px;
+    box-shadow: 8px 8px 0 #000;
+  }
+  .nb-dialog-backdrop {
+    padding: 12px;
+  }
+  .nb-dialog {
+    padding: 20px;
+    box-shadow: 8px 8px 0 #000;
+  }
+  .nb-dialog-actions .nb-button {
+    flex: 1 1 100%;
+  }
+}
+
+/* ------------------------------------------------------------------ Print */
+
+@media print {
+  /* Printed output can never pass for the complete report: the locked area
+   * keeps its label and the call to action stays on the page, while the
+   * purely decorative band and placeholders drop out of the composition. */
+  .nb-dialog-backdrop {
+    display: none;
+  }
+  .nb-locked-fade,
+  .nb-locked-rows {
+    display: none;
+  }
+  .nb-locked-item,
+  .nb-cta {
+    break-inside: avoid;
+  }
+  .nb-cta {
+    box-shadow: none;
+  }
+}

@@ -45,11 +45,147 @@ Il matching distingue sede e mercati e supporta il gruppo UE27 e il paese GB.
 giurisdizioni sconosciute e copertura incompleta richiedono revisione. Il riepilogo
 mostra rischio tecnico massimo e conteggi, mai un punteggio di legalità.
 
+## Prodotto commerciale, preview gratuita ed entitlement del report
+
+Il prodotto iniziale è uno solo ed è descritto in codice in
+`packages/shared/src/commercial.ts`: codice stabile `full_report_single_v1`,
+acquisto una tantum, ambito `single_report` — un acquisto sblocca un solo report —
+valuta EUR, importo canonico in unità minori `890` e forma di presentazione
+`€8,90`, IVA inclusa ove applicabile (`priceIncludesTax: true`). Abbonamento,
+pacchetto di crediti e rinnovo automatico non esistono e sono esclusi dalla forma
+stessa della voce di catalogo (`subscription`, `creditPack` e `autoRenew` sono
+`false`): un prodotto futuro sarebbe una voce nuova e separatamente revisionata.
+
+8,90 € è il prezzo del prodotto del catalogo, non un preventivo né un
+abbonamento: è il valore descrittivo con cui l'applicazione nomina il prodotto, e
+nella risposta di rifiuto del report proviene dal catalogo condiviso. Prezzo,
+valuta e codice prodotto non sono mai accettati dal client come fonte autorevole:
+nessuna route legge un prezzo, una valuta o un codice prodotto da corpo, query o
+header, e l'importo che il fornitore addebita vive soltanto nella configurazione
+del server. Il fornitore di pagamento è un registro chiuso — `none` oppure
+`paddle`, con `none` come default — e senza configurazione Paddle il checkout non
+è un percorso raggiungibile: la sua route risponde `checkout_not_configured`.
+
+### Preview, proprietà ed entitlement
+
+Tre prove distinte, e solo la loro combinazione sblocca il contenuto completo:
+
+| Prova                                  | Cosa dimostra                                               | Cosa sblocca                                                          |
+| -------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------- |
+| Cookie di ambito anonimo (solo digest) | Il possesso della scansione da parte del visitatore anonimo | Seguire la scansione e leggere la preview gratuita                    |
+| Account proprietario                   | Il possesso della scansione da parte dell'account           | Da sola nulla: è prova di possesso, non di acquisto                   |
+| Entitlement attivo                     | L'acquisto verificato del prodotto per quella scansione     | Il contenuto completo, e solo per l'account che possiede la scansione |
+
+L'entitlement di un altro account non è soltanto ignorato: non viene proprio
+letto, perché `authorizeReport` interroga il repository solo con l'account che
+possiede il job. Lo schema `ReportEntitlement` è provider-neutral: non nomina
+alcun fornitore di pagamento e non contiene email, carta, ricevuta o altri dati
+personali, ma tre identificatori opachi (entitlement, account, scansione), il
+codice prodotto, una chiave provider minuscola e il riferimento di transazione del
+fornitore. Lo stato `expired` non è memorizzato: la riga conserva `active` o
+`revoked` e il terzo stato è derivato dal clock PostgreSQL a ogni lettura, con lo
+stesso risultato osservabile di una revoca.
+
+### Cosa è visibile gratuitamente
+
+La route di stato restituisce, per una scansione terminale, soltanto la
+proiezione `preview` definita da `reportPreviewSchema`:
+`schemaVersion`, `destination` (solo host name, redatto), `status`, `finishedAt`,
+`catalogVersion`, `coverage`, `message`, `maxTechnicalRisk`, `requiresHumanReview`,
+`counts`, `totalChecks`, `limitations`, `disclaimer` e `commercial`.
+
+Il contratto è chiuso (`strictObject` più refinement): un campo sconosciuto, un
+messaggio non canonico, limitazioni diverse da quelle canoniche o conteggi che non
+sommano a `totalChecks` fanno fallire la validazione. Nella preview non possono
+comparire: identificatori e titoli di regola, motivazioni, evidenze, suggerimenti,
+fonti, URL osservati, dettagli tecnici, metadati interni, il testo del report
+completo, il contenuto del prompt AI, token, cookie o lease.
+
+La preview è costruita sul server dal report memorizzato e il report completo non
+viaggia mai accanto a essa. L'area bloccata della pagina è soltanto una
+presentazione di _questo_ oggetto: l'oscuramento è una composizione di nomi
+generici, descrizioni generiche, conteggi già consentiti e barre senza testo, e i
+dati completi non raggiungono mai il browser, l'HTML, gli attributi, lo stato
+React o il payload RSC, né sono nascosti soltanto via CSS. `message` è sempre una delle cinque costanti canoniche, scelte con un ordine
+di severità fisso (potenziale criticità, errore tecnico, revisione umana o
+inconcludente, copertura parziale, infine nessun problema osservato), e
+`limitations` è sempre l'elenco canonico: una preview non è un verdetto, una
+certificazione o una consulenza legale.
+
+### Matrice di autorizzazione delle superfici
+
+La stessa decisione — `decideReportAccess`, calcolata una sola volta da
+`authorizeReport` — vale per la vista report, il PDF, il download JSON completo e
+il prompt AI; nessuna route la duplica. `401` significa "serve una sessione
+account", `402` significa "manca, è scaduto o è revocato l'entitlement" ed è
+indistinguibile nei tre casi, `404` è il diniego non enumerabile per una scansione
+inesistente o non propria: nessuna superficie distingue "non esiste" da "non è
+tuo".
+
+| Superficie                                      | Anonimo proprietario                              | Account proprietario senza entitlement, o con entitlement scaduto/revocato | Account proprietario con entitlement attivo                                | Non proprietario o scansione inesistente |
+| ----------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------- |
+| Stato `GET /api/v1/scans/{id}`                  | `200` con `preview`, nessun entitlement richiesto | `200` con `preview`                                                        | `200` con `preview` (`commercial: "unlocked"`)                             | `404`                                    |
+| Report completo `GET /api/v1/scans/{id}/report` | `401` (`authentication_required`)                 | `402` (`report_locked`)                                                    | `200` con il report completo                                               | `404`                                    |
+| PDF `GET /api/v1/scans/{id}/report.pdf`         | `401`                                             | `402`                                                                      | `200` `application/pdf`, solo per `completed`/`partial`                    | `404`                                    |
+| Download JSON completo                          | nessun payload da scaricare                       | nessun payload da scaricare                                                | File JSON costruito nel client dal payload ottenuto dalla route del report | —                                        |
+| Prompt AI                                       | nessun payload da usare                           | nessun payload da usare                                                    | Testo costruito nel client dal documento pubblico del report               | —                                        |
+
+Il download JSON completo e il prompt AI non hanno una route propria: derivano dal
+payload già ottenuto attraverso la route del report, quindi ereditano la stessa
+decisione e non sono raggiungibili senza di essa. Una scansione non terminale è
+comunque un `404`, anche con entitlement attivo: `readReport` restituisce
+`not_found` quando il report non esiste ancora.
+
+### Stato commerciale dopo lo sblocco: pre-checkout e capability di pagamento
+
+Il funnel è completo fino alla soglia del pagamento e si ferma lì: preview
+gratuita → invito allo sblocco → accesso senza password → riscatto automatico
+della scansione → schermata pre-checkout. La schermata finale mostra il riepilogo
+del prodotto (importo `€8,90`, pagamento una tantum, un solo report, disponibilità
+di 365 giorni per il report sbloccato, elenco di ciò che si sblocca) con il
+pulsante `Continua al pagamento`.
+
+Con nessun fornitore configurato il pulsante non è attivo e dice `Pagamento non
+ancora disponibile`. Quella indisponibilità non è una costante del componente né
+una lettura di `NODE_ENV`: è una capability risolta sul server
+(`resolveCheckoutCapability` in `shared/checkout.ts`, registro chiuso `none` |
+`paddle`) e passata alla pagina come proprietà. La schermata non simula un
+pagamento, non crea entitlement, non inventa URL, non apre pagine esterne e non
+mostra alcun successo; nessun endpoint pubblico, di amministrazione o di debug
+può creare un entitlement. `grantReportEntitlement` accetta account, scansione,
+prodotto, provider e riferimento solo da codice interno attendibile — la notifica
+Paddle dopo la verifica della propria firma, oppure un test — e mai da un corpo o
+da una query HTTP.
+
+### Checkout lato server: cosa esiste e cosa manca
+
+Con il provider `paddle` configurato il server sa avviare un acquisto:
+`POST /api/v1/scans/{scanId}/checkout` crea o riusa un tentativo per quella
+scansione e chiede al fornitore una transazione una tantum da €8,90, di cui
+restituisce al chiamante soltanto transaction ID e ambiente. La concessione ha una
+via sola: la notifica firmata `transaction.completed`, verificata contro il
+tentativo memorizzato. Il browser non può concedere nulla — né un callback
+JavaScript, né un redirect di ritorno, né un parametro di query, né un transaction
+ID inviato dal client — e la matrice di fiducia in [security.md](security.md) lo
+dichiara riga per riga. Il pulsante però resta inerte: Paddle.js e l'apertura del
+checkout nel browser sono l'incremento successivo.
+
+### Limiti dichiarati di questo incremento
+
+Nessun pagamento può ancora partire dal browser: il backend Paddle esiste, ma
+l'apertura del checkout è l'incremento successivo, e fino ad allora la schermata
+pre-checkout resta l'ultima fermata dell'interfaccia. La preview gratuita dura 7 giorni dalla conclusione della
+scansione, ma il report completo non è compreso in quei 7 giorni: la proiezione
+gratuita e il contenuto completo restano due cose diverse. L'interfaccia non
+promette conformità, certificazione, esito legale o correzione automatica.
+
 ## Escluso
 
 Crawling completo, browser automation, scansioni avviabili dalla UI/CLI, deduzione automatica della legge applicabile, catalogo di
 leggi pronto all'uso, code e scheduler reali, schema/driver PostgreSQL,
-autenticazione, pagamenti, email, AI/API esterne, dashboard, deploy e branding.
+checkout nel browser (Paddle.js), abbonamenti, coupon e pacchetti,
+invio reale delle email,
+AI/API esterne, dashboard, deploy e branding.
 
 ## Criteri per la prossima fase
 

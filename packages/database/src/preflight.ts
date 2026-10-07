@@ -100,6 +100,24 @@ export function runEnvironmentPreflight(input: unknown): PreflightArea[] {
   }
   areas.push(web.result);
 
+  // Authentication: its own schema, and the only place the email provider is decided. The shared
+  // schema already refuses the production invariants — with authentication on there, a real
+  // provider is mandatory and it must carry both its credential and its sender — so this area
+  // shows the operator the same rules the web applies when it composes, before anything is started.
+  const auth = safeParse("auth", () => parseAuthEnv(input));
+  if (auth.parsed) {
+    if (!auth.parsed.AUTH_ENABLED) auth.result.details.push("disattivata: nessun requisito email");
+    else if (auth.parsed.AUTH_EMAIL_PROVIDER !== "resend") {
+      // Outside production this is a legal configuration that sends nothing: the API answers and
+      // the code never arrives, which is a state the operator should see and not discover.
+      auth.result.status = "warn";
+      auth.result.details.push(
+        "attiva senza invio: AUTH_EMAIL_PROVIDER non seleziona un fornitore, ogni consegna fallisce con no_provider",
+      );
+    }
+  }
+  areas.push(auth.result);
+
   // Worker: the full shared worker schema, including the production crawler-etiquette gate.
   const worker = safeParse("worker", () => parseWorkerEnv(input));
   if (
@@ -300,6 +318,20 @@ const AUTH_OPTIONAL_KEYS = [
   "AUTH_PUBLIC_URL",
   "AUTH_TRUSTED_ORIGINS",
   "AUTH_EMAIL_PROVIDER",
+  "RESEND_API_KEY",
+  "AUTH_EMAIL_FROM",
+] as const;
+
+/**
+ * The Paddle variables are optional by design — a deployment that takes no payment declares no
+ * provider and must not be asked for a credential — so, exactly like the authentication ones,
+ * they are absent from a minimal parse and are named here.
+ */
+const CHECKOUT_OPTIONAL_KEYS = [
+  "PADDLE_ENVIRONMENT",
+  "PADDLE_API_KEY",
+  "PADDLE_PRICE_ID_FULL_REPORT",
+  "PADDLE_WEBHOOK_SECRET",
 ] as const;
 
 /**
@@ -327,6 +359,7 @@ export function exampleKnownKeys(): Set<string> {
   keys.add("TEST_DATABASE_URL");
   keys.add("ALLOW_TEST_DATABASE_RESET");
   for (const key of AUTH_OPTIONAL_KEYS) keys.add(key);
+  for (const key of CHECKOUT_OPTIONAL_KEYS) keys.add(key);
   return keys;
 }
 

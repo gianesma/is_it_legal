@@ -43,10 +43,21 @@ export function createPostgresTestSandbox(input: unknown) {
       await pool.query(`DROP TABLE IF EXISTS ${schema}.auth_accounts`);
       await pool.query(`DROP TABLE IF EXISTS ${schema}.auth_verifications`);
       await pool.query(`DROP TABLE IF EXISTS ${schema}.auth_users`);
+      // Checkout intents reference both scan_jobs and accounts: they must go before either too.
+      await pool.query(`DROP TABLE IF EXISTS ${schema}.checkout_intents`);
+      // The notification inbox references nothing, and is dropped with the rest of the schema.
+      await pool.query(`DROP TABLE IF EXISTS ${schema}.paddle_webhook_events`);
+      // Entitlements reference both scan_jobs and accounts: they must go before either.
+      await pool.query(`DROP TABLE IF EXISTS ${schema}.report_entitlements`);
       await pool.query(`DROP TABLE IF EXISTS ${schema}.scan_jobs`);
       await pool.query(`DROP TABLE IF EXISTS ${schema}.account_identities`);
       await pool.query(`DROP TABLE IF EXISTS ${schema}.accounts`);
       await pool.query(`DROP FUNCTION IF EXISTS ${schema}.enforce_scan_job_transition()`);
+      await pool.query(`DROP FUNCTION IF EXISTS ${schema}.enforce_report_entitlement_owner()`);
+      await pool.query(`DROP FUNCTION IF EXISTS ${schema}.enforce_report_entitlement_update()`);
+      await pool.query(`DROP FUNCTION IF EXISTS ${schema}.enforce_checkout_intent_owner()`);
+      await pool.query(`DROP FUNCTION IF EXISTS ${schema}.enforce_checkout_intent_update()`);
+      await pool.query(`DROP FUNCTION IF EXISTS ${schema}.reject_paddle_webhook_event_update()`);
       await pool.query(`DROP TABLE IF EXISTS ${schema}.scan_quota_counters`);
       await pool.query(`DROP TABLE IF EXISTS ${schema}.scan_origin_leases`);
       await pool.query(`DROP TABLE IF EXISTS ${schema}.schema_migrations`);

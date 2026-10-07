@@ -45,6 +45,12 @@ export default defineConfig(
   },
   {
     files: ["**/*.{ts,tsx}"],
-    rules: { "@typescript-eslint/consistent-type-imports": "error" },
+    rules: {
+      "@typescript-eslint/consistent-type-imports": "error",
+      // A leading underscore marks a parameter that exists only for arity or typing — the
+      // `_init` of a `fetch` double, for instance. It is a deliberate omission, not an
+      // oversight, so it does not fail the check.
+      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_" }],
+    },
   },
 );

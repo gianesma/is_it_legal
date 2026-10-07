@@ -5,11 +5,16 @@ import {
   mapScanDependencyUnavailableV1,
   mapScanPayloadTooLargeV1,
   presentCreateScanResultV1,
-  presentReadScanResultV1,
+  presentReadReportResultV1,
+  presentReadScanStatusResultV1,
 } from "@site-compliance/scanner-core/application/http-v1";
-import type { ApplicationResult } from "@site-compliance/scanner-core/application";
+import type {
+  ApplicationResult,
+  ReportRead,
+  ScanStatusRead,
+} from "@site-compliance/scanner-core/application";
 import { publicScanError } from "@site-compliance/shared";
-import type { ManagedScanJob } from "@site-compliance/shared";
+import type { ManagedScanJob, ScanPrincipal } from "@site-compliance/shared";
 
 /** Hard limit for the raw request body; enforced while reading, with or without Content-Length. */
 export const MAX_SCAN_API_BODY_BYTES = 16 * 1024;
@@ -22,13 +27,22 @@ const COOKIE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 /** Narrow view of the application service used by the HTTP layer. */
 export interface ScanApiApplication {
   submit(input: unknown): Promise<ApplicationResult<{ job: ManagedScanJob; reused: boolean }>>;
-  read(id: unknown, clientScopeHash: string): Promise<ApplicationResult<ManagedScanJob>>;
+  /** Free projection of a terminal scan: the only terminal payload a status read can carry. */
+  readStatus(principal: ScanPrincipal, id: unknown): Promise<ApplicationResult<ScanStatusRead>>;
+  /** Complete report, behind the single access policy of the application layer. */
+  readReport(principal: ScanPrincipal, id: unknown): Promise<ApplicationResult<ReportRead>>;
 }
 
-/** Enabled state and lazy composition; a null application means repository not available. */
+/** Enabled state, lazy composition and the account seam; a null application means no repository. */
 export interface ScanApiGate {
   isEnabled(): boolean;
   loadApplication(): Promise<ScanApiApplication | null>;
+  /**
+   * The verified internal account of a request, or null when it carries no usable session. It is
+   * the only way this layer ever learns an account, and it can only narrow access: no header, body
+   * or query value is ever read as an identity, and no entitlement can be created from here.
+   */
+  resolveAccountId(headers: Headers): Promise<string | null>;
 }
 
 /** Minimal structural request surface; a fetch Request satisfies it. */
@@ -178,6 +192,46 @@ function extractIdempotencyKey(
   return { ok: true, value: found === undefined ? {} : { "Idempotency-Key": found } };
 }
 
+/**
+ * The proofs one request may present, most specific first: the account of a verified session, then
+ * the anonymous scope of the scoped cookie. Both belong to the caller alone — the cookie token
+ * never leaves this process, and only its digest is ever compared — and a request holding neither
+ * is not a principal at all, so it is answered exactly like a scan that does not exist.
+ */
+async function principalsFor(gate: ScanApiGate, headers: Headers): Promise<ScanPrincipal[]> {
+  const principals: ScanPrincipal[] = [];
+  const accountId = await gate.resolveAccountId(headers).catch(() => null);
+  if (accountId !== null) principals.push({ kind: "account", accountId });
+  const clientScopeHash = clientScopeHashFromHeaders(headers);
+  if (clientScopeHash !== undefined) principals.push({ kind: "anonymous", clientScopeHash });
+  return principals;
+}
+
+/**
+ * The one access policy of this layer: every surface that carries scan content — the status
+ * projection, the complete report, the PDF, the complete JSON and the prompt — reads through this
+ * function, so none of them can drift into a decision of its own.
+ *
+ * The caller's proofs are tried in order and the first accepted outcome wins. A miss is retried
+ * with the next proof only when the application answered the non-enumerable not-found; every other
+ * outcome — an invalid identifier, an unavailable repository, a locked or an unlocked decision —
+ * is final. A scan reached through the account therefore never falls back to a weaker proof, and a
+ * stranger holding neither proof receives exactly the same answer as one holding a wrong one.
+ */
+async function readFirst<T>(
+  principals: readonly ScanPrincipal[],
+  read: (principal: ScanPrincipal) => Promise<ApplicationResult<T>>,
+): Promise<ApplicationResult<T>> {
+  let denied: ApplicationResult<T> | null = null;
+  for (const principal of principals) {
+    const result = await read(principal);
+    if (result.ok) return result;
+    if (result.error.code !== "not_found") return result;
+    denied = result;
+  }
+  return denied ?? { ok: false, error: publicScanError("not_found", "waiting"), fields: [] };
+}
+
 export function createScanApiHandlers(gate: ScanApiGate, options?: Partial<ScanApiHandlerOptions>) {
   const secureCookie = options?.secureCookie ?? (() => process.env.NODE_ENV === "production");
   return {
@@ -228,22 +282,42 @@ export function createScanApiHandlers(gate: ScanApiGate, options?: Partial<ScanA
         return jsonResponse(mapScanApplicationErrorV1(error, "create"), setCookie, correlation);
       }
     },
-    async read(request: ScanApiRequest, scanId: unknown): Promise<Response> {
+    /**
+     * GET /api/v1/scans/{id} — status only. A terminal scan carries the free preview and nothing
+     * else: this route has no code path that could serialize a stored report.
+     */
+    async readStatus(request: ScanApiRequest, scanId: unknown): Promise<Response> {
       const correlation = correlationIdFor(request.headers);
       try {
         if (!gate.isEnabled()) return disabledResponse(correlation);
-        const token = parseCookieToken(request.headers);
-        if (token === undefined)
-          return jsonResponse(
-            mapScanApplicationErrorV1(publicScanError("not_found", "waiting"), "read"),
-            undefined,
-            correlation,
-          );
         const application = await gate.loadApplication();
         if (!application)
           return jsonResponse(mapScanDependencyUnavailableV1(), undefined, correlation);
-        const result = await application.read(scanId, clientScopeHash(token));
-        return jsonResponse(presentReadScanResultV1(result), undefined, correlation);
+        const result = await readFirst(await principalsFor(gate, request.headers), (principal) =>
+          application.readStatus(principal, scanId),
+        );
+        return jsonResponse(presentReadScanStatusResultV1(result), undefined, correlation);
+      } catch (error) {
+        return jsonResponse(mapScanApplicationErrorV1(error, "read"), undefined, correlation);
+      }
+    },
+    /**
+     * GET /api/v1/scans/{id}/report — the complete report, and the only route that serializes one.
+     * The answer is one of: the report for the authenticated owner holding an active entitlement,
+     * the minimal 402 for an owner without one, the 401 that asks an anonymous owner to
+     * authenticate, or the same 404 an unknown scan produces.
+     */
+    async readReport(request: ScanApiRequest, scanId: unknown): Promise<Response> {
+      const correlation = correlationIdFor(request.headers);
+      try {
+        if (!gate.isEnabled()) return disabledResponse(correlation);
+        const application = await gate.loadApplication();
+        if (!application)
+          return jsonResponse(mapScanDependencyUnavailableV1(), undefined, correlation);
+        const result = await readFirst(await principalsFor(gate, request.headers), (principal) =>
+          application.readReport(principal, scanId),
+        );
+        return jsonResponse(presentReadReportResultV1(result), undefined, correlation);
       } catch (error) {
         return jsonResponse(mapScanApplicationErrorV1(error, "read"), undefined, correlation);
       }

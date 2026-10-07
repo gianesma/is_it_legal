@@ -3,6 +3,14 @@ import { accountIdSchema } from "./account.js";
 import { scanJobSchema, scanReportSchema, scanRequestSchema } from "./domain.js";
 import { htmlCollectionEvidenceSchema, htmlEvidenceSchema } from "./html.js";
 
+/**
+ * The terminal states that carry a report, and therefore the only scans whose report can be sold.
+ * A `failed` scan produced nothing to unlock, so no purchase attempt is ever opened for one, and
+ * the two successful states are exactly the ones `deriveScanTerminalStatus` can return together
+ * with a stored report.
+ */
+export const SELLABLE_SCAN_STATUSES: readonly string[] = Object.freeze(["completed", "partial"]);
+
 /** Finalization only: invalid/absent reports fail; assessment outcomes never imply incompleteness.
  * A report's existing partial status preserves the executor's explicit coverage declaration.
  * Historical report schemas remain unchanged; no free-text reason or limitation is interpreted.

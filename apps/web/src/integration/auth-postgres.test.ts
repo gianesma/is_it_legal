@@ -164,9 +164,11 @@ describe.skipIf(!hasTestDatabase)("authentication over real PostgreSQL", () => {
       entry = {
         application: {
           submit: (input) => application.submit(input),
-          read: (id, clientScopeHash) => application.read(id, clientScopeHash),
+          readStatus: (principal, id) => application.readStatus(principal, id),
+          readReport: (principal, id) => application.readReport(principal, id),
         },
         pool,
+        repository,
         accounts: {
           resolveAccount: (identity) => application.resolveAccount(identity),
           claimAnonymousScan: (input) => application.claimAnonymousScan(input),
@@ -202,7 +204,7 @@ describe.skipIf(!hasTestDatabase)("authentication over real PostgreSQL", () => {
           AUTH_ENABLED: "true",
           AUTH_SECRET: SECRET,
           AUTH_PUBLIC_URL: PUBLIC_URL,
-          AUTH_EMAIL_PROVIDER: "capture",
+          AUTH_EMAIL_PROVIDER: "none",
           AUTH_CODE_RESEND_COOLDOWN_SECONDS: "60",
           AUTH_RATE_LIMIT_MAX_REQUESTS: "1000",
         }),
@@ -213,7 +215,7 @@ describe.skipIf(!hasTestDatabase)("authentication over real PostgreSQL", () => {
       }),
     );
     await poolOrThrow().query(
-      "TRUNCATE auth_sessions, auth_accounts, auth_verifications, auth_users, account_identities, accounts, scan_jobs, scan_origin_leases",
+      "TRUNCATE auth_sessions, auth_accounts, auth_verifications, auth_users, account_identities, accounts, report_entitlements, scan_jobs, scan_origin_leases",
     );
   });
 

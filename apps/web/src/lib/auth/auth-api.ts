@@ -1,4 +1,3 @@
-import { EMAIL_CODE_AUTH_PROVIDER } from "@site-compliance/shared";
 import {
   AUTH_API_VERSION,
   authCodeRequestV1Schema,
@@ -12,6 +11,7 @@ import type { ScanApiRequest } from "../scan-api/scan-api";
 import { allowedOrigins } from "./config";
 import type { AuthGate, AuthRuntime } from "./composition";
 import { opaqueKey } from "./keys";
+import { readUserId, resolveAccountForUser } from "./session-account";
 
 /**
  * The thin public HTTP surface of the authentication layer, versioned independently from the scan
@@ -100,12 +100,14 @@ function jsonResponse(
   body: unknown,
   correlation: string,
   setCookie?: readonly string[],
+  retryAfterSeconds?: number,
 ): Response {
   return authResponse({
     status,
     contentType: "application/json",
     body,
     setCookie,
+    retryAfterSeconds,
     correlation,
   });
 }
@@ -208,23 +210,6 @@ function setCookieValues(headers: Headers): readonly string[] {
     : [headers.get("set-cookie")].filter((value): value is string => value !== null);
 }
 
-/** The verified identity the internal account is linked to: the library's own user identifier. */
-async function resolveAccountForUser(runtime: AuthRuntime, userId: string): Promise<string | null> {
-  const resolution = await runtime.accounts.resolveAccount({
-    provider: EMAIL_CODE_AUTH_PROVIDER,
-    subject: userId,
-  });
-  return resolution.ok ? resolution.value.accountId : null;
-}
-
-function readUserId(payload: unknown): string | null {
-  if (typeof payload !== "object" || payload === null) return null;
-  const user = (payload as { user?: unknown }).user;
-  if (typeof user !== "object" || user === null) return null;
-  const id = (user as { id?: unknown }).id;
-  return typeof id === "string" && id.length > 0 ? id : null;
-}
-
 export interface AuthApiHandlers {
   requestCode(request: ScanApiRequest): Promise<Response>;
   verifyCode(request: ScanApiRequest): Promise<Response>;
@@ -289,10 +274,18 @@ export function createAuthApiHandlers(gate: AuthGate): AuthApiHandlers {
         });
         // Accepted, always: a new address, an existing one and a sender that failed are the same
         // response, so nothing here can be used to learn whether an address is known.
+        //
+        // The only extra information is the configured minimum interval before another code may
+        // be requested, in the standard `Retry-After` header: the interface holds its resend
+        // control for exactly the configured cooldown instead of guessing one, and a value that
+        // describes a limit on the request itself tells a caller nothing about the address. The
+        // body is unchanged and stays byte-identical for every address.
         return jsonResponse(
           202,
           { apiVersion: AUTH_API_VERSION, disposition: "accepted" },
           correlation,
+          undefined,
+          runtime.config.codeResendCooldownSeconds,
         );
       } catch {
         // No cause, no field, no value: an infrastructure failure is never an enumeration signal.

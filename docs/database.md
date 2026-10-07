@@ -71,6 +71,47 @@ richiedono che non possano esistere due codici vivi per lo stesso indirizzo.
 revoca è lato server, più `ipAddress` e `userAgent` del client. Dettagli,
 configurazione e runbook di revoca in `docs/authentication.md`.
 
+`012_report_entitlements.sql` è l'ultima migrazione (forward-only: 001–011 restano
+byte-identiche) e crea `report_entitlements`: una riga registra che un account ha
+acquistato un prodotto per una scansione. Non nomina alcun fornitore di pagamento
+e non conserva email, ricevute, carte o identificativi fiscali: solo un
+identificatore interno opaco, `account_id` e `scan_id` (entrambe foreign key
+`ON DELETE RESTRICT`, mai `CASCADE` né `SET NULL`), il codice prodotto, la chiave
+`provider`, il riferimento di transazione del fornitore, `granted_at`,
+`expires_at` e `revoked_at`. `status` ammette soltanto `active` e `revoked`: il
+terzo stato osservabile, `expired`, è derivato dal clock PostgreSQL a ogni lettura
+e non è mai persistito, così nessuna riga può contraddire il proprio `expires_at`
+e nessuno sweep è necessario perché lo stato diventi visibile. I CHECK impongono
+le forme degli identificatori e della chiave provider, un riferimento ASCII
+stampabile senza spazi, `expires_at > granted_at`, `revoked_at >= granted_at` e
+`(status = 'revoked') = (revoked_at IS NOT NULL)`.
+
+Due indici unici esprimono le regole di idempotenza:
+`report_entitlements_grant_idx (account_id, scan_id, product_code)` — un prodotto
+è concesso al massimo una volta per account e scansione, ed è anche l'indice della
+lettura — e `report_entitlements_provider_reference_idx (provider,
+external_reference) WHERE external_reference IS NOT NULL`, quindi rigiocare la
+stessa notifica non crea una seconda riga mentre un fornitore senza riferimento
+resta fuori dal vincolo. `report_entitlements_scan_idx` serve allo sweep di
+retention. Due trigger completano lo schema: `report_entitlements_owner`
+(BEFORE INSERT) rifiuta con `23514` una riga il cui `account_id` non coincide con
+il proprietario della scansione — la verifica è race-free perché
+`scan_jobs.account_id` si scrive una sola volta da `NULL` a un valore — e
+`report_entitlements_update` (BEFORE UPDATE) rende la riga immutabile tranne la
+transizione `active` → `revoked`: `expires_at` è un dato scritto una volta, mai un
+aggiornamento, quindi un entitlement non può essere prolungato né riattivato.
+
+La concessione (`grantEntitlement`) è una transazione con due advisory lock, presi
+sempre nello stesso ordine — prima la coppia `(provider, external_reference)`,
+poi la chiave `(account_id, scan_id, product_code)` — così concessioni concorrenti
+si serializzano senza deadlock. La proprietà è letta con `FOR SHARE` sulla riga
+della scansione: una riga assente e una riga di un altro account producono lo
+stesso `not_found`, un riferimento già usato per la stessa acquisto produce
+`existing`, per un acquisto diverso `conflict`. La revoca è una
+`UPDATE ... WHERE id = $1 AND status = 'active'`, quindi è monodirezionale e
+idempotente (una riga già revocata viene restituita invariata); un identificatore
+inesistente è `not_found`.
+
 Il runner legge solo SQL distribuito con il pacchetto, nomi numerati univoci in
 ordine lessicografico, checksum SHA-256 dei byte UTF-8 esatti. `.gitattributes`
 mantiene LF nei file SQL. Registra nome/checksum/data nello schema corrente
@@ -107,19 +148,62 @@ lo stesso contratto con clock iniettato.
 Comando di manutenzione separato dal runtime (`pnpm --filter @site-compliance/database retention`,
 solo PostgreSQL, mai un fallback in memoria), disabilitato per default: richiede
 `SCAN_RETENTION_ENABLED=true`; `SCAN_RETENTION_DRY_RUN=true` restituisce solo
-conteggi aggregati senza mutazioni. Policy predefinita e validata:
-`completed|partial` eliminati dopo 30 giorni, `failed` dopo 7; `queued|running`
-mai eliminati (anche con lease scaduta). Contatori quota eliminabili solo dopo
+conteggi aggregati senza mutazioni. Finestra gratuita, predefinita e validata:
+`completed|partial` senza alcun entitlement eliminabili dopo 7 giorni da
+`finished_at` (`SCAN_RETENTION_UNPAID_REPORT_DAYS`, default 7, validata 1–3650;
+la variabile precedente `SCAN_RETENTION_COMPLETED_DAYS`, 30 giorni, è stata
+sostituita e non è più letta da nessuna parte, quindi non esiste una seconda
+impostazione che possa contraddire questa); `failed` conserva la propria policy
+invariata (7 giorni, `SCAN_RETENTION_FAILED_DAYS`); `queued|running` mai
+eliminati (anche con lease scaduta). Contatori quota eliminabili solo dopo
 la fine della finestra più un margine (`SCAN_RETENTION_QUOTA_MARGIN_SECONDS`,
 default 3600); la finestra configurata deve corrispondere a quella del rate
 limiting. Migration history e metadati strutturali non vengono mai toccati.
+
+Un report acquistato sopravvive più a lungo della finestra gratuita. La soglia è
+`SCAN_RETENTION_ENTITLEMENT_DAYS` (default 365, validato tra 1 e 3650 insieme al
+resto della configurazione di retention) e vale con questa matrice esatta,
+valutata sul clock PostgreSQL e mai sotto la finestra gratuita:
+
+- entitlement **attivo** (senza `expires_at`, o con scadenza ancora futura): il
+  report è protetto per il periodo acquistato, `granted_at +
+SCAN_RETENTION_ENTITLEMENT_DAYS` esatti dalla concessione; nessun rinnovo e
+  nessuna estensione, il tetto resta il periodo acquistato;
+- entitlement **scaduto** (`expires_at` passato): il report resta fino al maggiore
+  tra `expires_at` e la finestra gratuita, quindi una scadenza anticipata non
+  scende mai sotto la finestra gratuita;
+- entitlement **revocato**: non cancella mai retroattivamente il periodo già
+  acquistato; resta fino al maggiore tra la scadenza originariamente concessa —
+  il proprio `expires_at` quando il grant ne aveva una, altrimenti `granted_at +
+SCAN_RETENTION_ENTITLEMENT_DAYS` — e la finestra gratuita;
+- entitlement di un **altro account o di un'altra scansione** non protegge il
+  report: il predicato unisce per `scan_id` e `account_id` (la corrispondenza è
+  già imposta dal trigger di proprietà al momento del grant);
+- più entitlement sulla stessa scansione: vale la protezione massima fra quelli
+  pertinenti;
+- nessuno stato è indefinito: `granted_at` e `expires_at` sono immutabili, quindi
+  una riga non può spostare in avanti la propria scadenza.
+
+`failed` resta invariato (7 giorni) e un entitlement eventualmente presente sulla
+sua scansione lo protegge con la stessa matrice, mai sotto la propria finestra;
+`queued|running` non hanno `finished_at` e non sono mai candidati. Le righe di
+`report_entitlements` sono eliminate nello stesso batch, prima della scansione e
+con lo stesso predicato rivalutato sul clock: le foreign key sono `RESTRICT` e
+senza questa cancellazione esplicita un'intera chiave esterna farebbe fallire il
+batch. Il dry-run resta invariato: una sola interrogazione aggregata, nessuna
+mutazione e `batches: 0`, con i conteggi separati di job e
+`entitlementCandidates` (mai identificatori).
 
 Ogni batch seleziona con `FOR UPDATE SKIP LOCKED` e cancella nella stessa
 transazione ricontrollando stato e cutoff sul clock PostgreSQL: sweep
 concorrenti (più processi) non elaborano due volte la stessa riga, il limite di
 batch (`SCAN_RETENTION_BATCH_SIZE`, default 100) e il numero massimo di batch
 (`SCAN_RETENTION_MAX_BATCHES`, default 10) delimitano ogni esecuzione e un errore
-annulla l'intero batch. La cancellazione è definitiva (hard delete): report e
+annulla l'intero batch. La concessione di un entitlement tiene un lock condiviso
+sulla riga della scansione per tutta la propria transazione, mentre lo sweep
+possiede il lock esclusivo dalla selezione al commit: le due operazioni non possono
+intercalarsi, quindi un acquisto che arriva durante uno sweep non perde il
+report. La cancellazione è definitiva (hard delete): report e
 record di idempotenza non sono recuperabili e le letture restituiscono 404;
 nessuna archiviazione o legal hold in questo incremento. I log contengono solo
 conteggi, durata e nomi evento: mai job ID, URL, hash, cookie, report o
@@ -250,6 +334,69 @@ L'adapter in memoria usa le stesse transizioni pure e lo stesso contratto
 comportamentale, con copie isolate in lettura e scrittura. La differenza dichiarata
 resta quella degli altri metodi: nessuna durabilità e nessun coordinamento tra
 processi.
+
+## Tentativi di acquisto e inbox delle notifiche (migrazione 013)
+
+Due tabelle provider-neutral, nessuna colonna in cui potrebbe entrare un dato
+personale o un contenuto del fornitore.
+
+`checkout_intents` conserva un tentativo di acquisto: `id` opaco generato dal
+server, `account_id`, `scan_id`, `product_code`, `provider`, `status`,
+`provider_transaction_id` (nullable, scritto una volta sola),
+`error_code` (nullable), `created_at`, `updated_at`, `expires_at`. Gli stati sono
+sei — `pending`, `creating`, `ready`, `completed`, `failed`, `expired` — e dieci
+CHECK li tengono insieme: il prodotto è il codice canonico del catalogo, il
+fornitore è nell'elenco chiuso, i timestamp sono finiti e ordinati
+(`updated_at >= created_at`, `expires_at > created_at`), gli identificatori di
+transazione e i codici di errore hanno la forma documentata, e due equivalenze
+legano stato e dati: `ready`/`completed` **esistono se e solo se** c'è una
+transazione memorizzata, e uno stato senza errore **esiste se e solo se** non c'è
+un codice di errore. L'orologio è quello di PostgreSQL (`clock_timestamp()`), mai
+quello dell'applicazione.
+
+Il trigger `enforce_checkout_intent_owner` (BEFORE INSERT) impone che l'account
+della riga sia l'account proprietario della scansione: le due colonne non sono una
+coppia di chiavi esterne, quindi l'unica cosa che può tenerle insieme è un
+controllo in scrittura. `enforce_checkout_intent_update` (BEFORE UPDATE) rende
+l'identità immutabile (`id`, `account_id`, `scan_id`, `product_code`, `provider`,
+`created_at`), impedisce che `updated_at` torni indietro, ammette solo le
+transizioni dichiarate — `pending → creating|expired|failed`,
+`creating → ready|failed`, `ready → completed|failed|expired`,
+`failed → creating` **solo** con `error_code = 'provider_rejected'` e
+`failed → expired`, `expired → creating`, `completed` terminale — e non lascia mai
+sovrascrivere `provider_transaction_id` né `error_code` (l'errore si può solo
+azzerare uscendo da `failed`, e solo verso `creating` o `expired`). Un tentativo
+ambiguo (`failed` con `ambiguous_creation`) non è quindi riavviabile dal codice:
+solo un operatore può riconciliarlo, e la procedura è nel [runbook](runbook.md).
+
+Due indici unici fanno il lavoro che il codice non può fare: `(account_id,
+scan_id, product_code)` rende riutilizzabile un solo tentativo per quella terna, e
+`(provider, provider_transaction_id)` — parziale, `WHERE provider_transaction_id
+IS NOT NULL` — impedisce che due tentativi rivendichino lo stesso pagamento. In
+`openCheckoutIntent` l'`INSERT` porta `ON CONFLICT (account_id, scan_id,
+product_code) DO NOTHING`: due richieste simultanee non producono un errore di
+unicità ma una riga sola, e la perdente legge lo stato scritto dalla vincente e
+risponde "già in elaborazione". Entrambe le foreign key sono `ON DELETE RESTRICT`:
+un tentativo non si cancella con l'account o con la scansione, e non li cancella.
+
+`paddle_webhook_events` è l'inbox append-only delle notifiche: chiave primaria
+`(provider, event_id)`, più `event_type` (allowlisted), `occurred_at`,
+`received_at`, `payload_sha256` (digest del corpo grezzo verificato), `status`,
+`processed_at` e `result_code`. Nessuna colonna nullable e nessuna colonna per il
+corpo: il contenuto della notifica non entra nel database, e il digest è l'unica
+prova che quel corpo è stato esaminato. Un trigger BEFORE UPDATE rifiuta ogni
+modifica: la conclusione si scrive una volta e non si riscrive, quindi una
+notifica già elaborata non può essere rigiocata in una concessione.
+
+La retention è stata estesa di conseguenza: `protectedByCheckout` protegge una
+scansione finché un suo tentativo è `pending`/`creating` dentro la finestra, o
+`ready` e aggiornato da meno di `SCAN_RETENTION_UNPAID_REPORT_DAYS` giorni, e la
+sweep cancella i tentativi **prima** delle scansioni a cui puntano, perché la
+chiave è RESTRICT. Le attese pubblicate in `MIGRATION_EXPECTATIONS` includono 013
+con il suo checksum: il runner idempotente e la history sono verificati dalla
+suite PostgreSQL reale, che applica lo schema su un database temporaneo e
+controlla anche che i file di test più vecchi continuino a girare con la nuova
+tabella presente.
 
 ## Sviluppo locale e verifiche
 

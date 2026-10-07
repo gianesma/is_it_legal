@@ -1,6 +1,15 @@
 import { z } from "zod";
+import { checkoutProviderSchema } from "./checkout.js";
+import { REPORT_FREE_PREVIEW_DAYS, REPORT_UNLOCKED_AVAILABILITY_DAYS } from "./commercial.js";
 import { countryCodeSchema } from "./domain.js";
 import { DEFAULT_SCAN_USER_AGENT } from "./identity.js";
+import {
+  isPaddleApiKeyForEnvironment,
+  paddleEnvironmentSchema,
+  paddlePriceIdSchema,
+  PADDLE_API_BASE_URLS,
+} from "./paddle.js";
+import type { PaddleEnvironment } from "./paddle.js";
 
 const base = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -24,6 +33,26 @@ const web = base
     SCAN_RATE_LIMIT_ORIGIN_PER_WINDOW: quotaLimit(1, 10000, 20),
     SCAN_RATE_LIMIT_GLOBAL_ACTIVE: quotaLimit(1, 10000, 100),
     SCAN_RATE_LIMIT_RETRY_AFTER_SECONDS: quotaLimit(1, 3600, 60),
+    /**
+     * Payment provider of this deployment. `none` is the default and it declares that no checkout
+     * can be started here, which the interface turns into a disabled payment button rather than a
+     * simulated payment. `paddle` selects the server-side Paddle Billing checkout, and it requires
+     * the four variables below; with `none` none of them is read at all, so a deployment that
+     * takes no payment can neither fail on a leftover value nor send one anywhere.
+     */
+    SCAN_CHECKOUT_PROVIDER: checkoutProviderSchema.default("none"),
+    /**
+     * Sandbox and live are Paddle's two separate environments. The default is `sandbox`, which is
+     * the safe half: a live credential paired with this default is refused by the refinement
+     * below, so a forgotten variable can never move real money.
+     */
+    PADDLE_ENVIRONMENT: paddleEnvironmentSchema.default("sandbox"),
+    /** Server-side credential. Never returned, never logged, never sent to a browser. */
+    PADDLE_API_KEY: z.string().optional(),
+    /** The one-time price of the full report inside Paddle's catalogue. */
+    PADDLE_PRICE_ID_FULL_REPORT: z.string().optional(),
+    /** Signing secret of the notification destination that delivers this endpoint's webhooks. */
+    PADDLE_WEBHOOK_SECRET: z.string().optional(),
   })
   .superRefine((value, context) => {
     if (value.NODE_ENV === "production" && value.SCAN_API_ENABLED && !value.SCAN_RATE_LIMIT_ENABLED)
@@ -37,6 +66,42 @@ const web = base
         code: "custom",
         path: ["SCAN_RATE_LIMIT_BYPASS"],
         message: "Not allowed in production",
+      });
+    // Checkout. A deployment that takes no payment needs none of this: the four variables are
+    // read only when the provider that needs them is selected, so leaving one behind in the
+    // environment of a deployment with SCAN_CHECKOUT_PROVIDER=paddle is not a way to make it fail.
+    if (value.SCAN_CHECKOUT_PROVIDER !== "paddle") return;
+    if (value.PADDLE_API_KEY === undefined || value.PADDLE_API_KEY.length === 0)
+      context.addIssue({
+        code: "custom",
+        path: ["PADDLE_API_KEY"],
+        message: "Required by SCAN_CHECKOUT_PROVIDER=paddle",
+      });
+    else if (!isPaddleApiKeyForEnvironment(value.PADDLE_API_KEY, value.PADDLE_ENVIRONMENT))
+      // A credential of the other environment is refused here, before any pool or socket: the two
+      // Paddle environments are separate, and a sandbox key can never address a live host.
+      context.addIssue({
+        code: "custom",
+        path: ["PADDLE_API_KEY"],
+        message: `Not a valid ${value.PADDLE_ENVIRONMENT} API key`,
+      });
+    if (
+      value.PADDLE_PRICE_ID_FULL_REPORT === undefined ||
+      !paddlePriceIdSchema.safeParse(value.PADDLE_PRICE_ID_FULL_REPORT).success
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["PADDLE_PRICE_ID_FULL_REPORT"],
+        message: "Required by SCAN_CHECKOUT_PROVIDER=paddle",
+      });
+    if (
+      value.PADDLE_WEBHOOK_SECRET === undefined ||
+      !isProviderCredential(value.PADDLE_WEBHOOK_SECRET)
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["PADDLE_WEBHOOK_SECRET"],
+        message: "Required by SCAN_CHECKOUT_PROVIDER=paddle",
       });
   });
 const databaseUrl = z.preprocess(
@@ -183,6 +248,41 @@ const authOriginList = z
   .pipe(z.array(z.string().min(1).max(2048)).min(1).max(8));
 
 /**
+ * The address a message is sent from, as a closed shape: exactly one `local@domain`, no display
+ * name, no whitespace and no control character, and a domain with at least one dot. The character
+ * classes refuse CR and LF by construction, so this value can never end the header it travels in;
+ * the display name is refused on purpose, because it is free text that would travel in that same
+ * header and nothing here needs one.
+ */
+export function isPlainEmailAddress(value: string): boolean {
+  if (value.length === 0 || value.length > 254) return false;
+  const at = value.indexOf("@");
+  if (at <= 0 || at !== value.lastIndexOf("@")) return false;
+  const local = value.slice(0, at);
+  const domain = value.slice(at + 1);
+  if (local.length > 64 || local.startsWith(".") || local.endsWith(".") || local.includes(".."))
+    return false;
+  if (!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;
+  return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(
+    domain,
+  );
+}
+
+/**
+ * A provider credential that travels in an `Authorization` header: printable ASCII without spaces
+ * or control characters, so it cannot terminate the header early or smuggle a second one. The
+ * length is bounded on both sides and no prefix is assumed, so a provider that changes its key
+ * format does not need a code change here.
+ *
+ * It is a plain predicate rather than a field rule, so it is reached only when authentication is
+ * on: a value left behind in the environment of a deployment that does not authenticate is never
+ * read, and never able to fail its start-up.
+ */
+function isProviderCredential(value: string): boolean {
+  return value.length >= 16 && value.length <= 512 && /^[\x21-\x7e]+$/.test(value);
+}
+
+/**
  * A secret strong enough for session signing: at least 32 characters and at least 8 distinct
  * ones. Strength is a property of the value, so only the field is ever reported, never the value.
  */
@@ -193,8 +293,9 @@ function isStrongSecret(value: string): boolean {
 /**
  * Passwordless authentication over email codes. Disabled unless AUTH_ENABLED is exactly "true",
  * and never silently usable: an enabled configuration must name its secret, its public origin
- * and its email provider, and production refuses the capturing provider that exists only so
- * development and tests can run without a mailbox. Every limit has an explicit bounded default.
+ * and its email provider, a provider that sends must carry its credential and its sender, and
+ * production refuses the provider that delivers nothing. Every limit has an explicit bounded
+ * default.
  */
 const auth = base
   .extend({
@@ -210,8 +311,16 @@ const auth = base
     AUTH_RATE_LIMIT_MAX_REQUESTS: quotaLimit(1, 1000, 10),
     AUTH_CODE_RECIPIENT_WINDOW_SECONDS: quotaLimit(60, 86400, 3600),
     AUTH_CODE_RECIPIENT_MAX_PER_WINDOW: quotaLimit(1, 100, 5),
-    /** Only the capturing adapter exists in this increment; it never sends a real message. */
-    AUTH_EMAIL_PROVIDER: z.enum(["capture"]).optional(),
+    /**
+     * Which delivery adapter the composition builds. `none` delivers nothing: no sender is
+     * composed at all, which is the state of a development environment without a mailbox. It is
+     * not a way to run a login in production — the refinement below refuses it there.
+     */
+    AUTH_EMAIL_PROVIDER: z.enum(["none", "resend"]).optional(),
+    /** Credential of the transactional provider; read only when that provider is selected. */
+    RESEND_API_KEY: z.string().optional(),
+    /** The sender of every message. It must belong to a domain verified with the provider. */
+    AUTH_EMAIL_FROM: z.string().optional(),
   })
   .superRefine((value, context) => {
     if (!value.AUTH_ENABLED) return;
@@ -247,12 +356,42 @@ const auth = base
         path: ["AUTH_EMAIL_PROVIDER"],
         message: "Required",
       });
-    if (value.NODE_ENV === "production" && value.AUTH_EMAIL_PROVIDER === "capture")
+    else if (value.NODE_ENV === "production" && value.AUTH_EMAIL_PROVIDER !== "resend")
+      // A production login that cannot deliver a single code is a locked door, not a degraded
+      // service: it is refused here, before any pool or socket exists.
       context.addIssue({
         code: "custom",
         path: ["AUTH_EMAIL_PROVIDER"],
-        message: "Not allowed in production",
+        message: "Production requires a real provider",
       });
+    // A delivery value that is present is validated, and the provider that sends requires both of
+    // its own: a malformed sender is never read, and never silently ignored either.
+    if (value.AUTH_EMAIL_FROM !== undefined && !isPlainEmailAddress(value.AUTH_EMAIL_FROM))
+      context.addIssue({
+        code: "custom",
+        path: ["AUTH_EMAIL_FROM"],
+        message: "Not a valid sender address",
+      });
+    if (value.RESEND_API_KEY !== undefined && !isProviderCredential(value.RESEND_API_KEY))
+      context.addIssue({
+        code: "custom",
+        path: ["RESEND_API_KEY"],
+        message: "Not a printable token",
+      });
+    if (value.AUTH_EMAIL_PROVIDER === "resend") {
+      if (value.RESEND_API_KEY === undefined)
+        context.addIssue({
+          code: "custom",
+          path: ["RESEND_API_KEY"],
+          message: "Required by AUTH_EMAIL_PROVIDER=resend",
+        });
+      if (value.AUTH_EMAIL_FROM === undefined)
+        context.addIssue({
+          code: "custom",
+          path: ["AUTH_EMAIL_FROM"],
+          message: "Required by AUTH_EMAIL_PROVIDER=resend",
+        });
+    }
   });
 
 function parseEnv<T>(schema: z.ZodType<T>, input: unknown): T {
@@ -298,13 +437,25 @@ const retention = base
     DATABASE_SSL: databaseSsl,
     SCAN_RETENTION_ENABLED: scanApiEnabled,
     SCAN_RETENTION_DRY_RUN: scanApiEnabled,
-    SCAN_RETENTION_COMPLETED_DAYS: quotaLimit(1, 3650, 30),
+    /**
+     * Free window: completed|partial scans no entitlement protects. Renamed from
+     * `SCAN_RETENTION_COMPLETED_DAYS`, whose 30-day value contradicted the commercial policy;
+     * the old name is no longer read anywhere, so there is no second setting to contradict this.
+     */
+    SCAN_RETENTION_UNPAID_REPORT_DAYS: quotaLimit(1, 3650, REPORT_FREE_PREVIEW_DAYS),
     SCAN_RETENTION_FAILED_DAYS: quotaLimit(1, 3650, 7),
     SCAN_RETENTION_QUOTA_WINDOW_SECONDS: quotaLimit(60, 86400, 3600),
     SCAN_RETENTION_QUOTA_MARGIN_SECONDS: quotaLimit(0, 86400, 3600),
     SCAN_RETENTION_BATCH_SIZE: quotaLimit(1, 1000, 100),
     SCAN_RETENTION_MAX_BATCHES: quotaLimit(1, 100, 10),
     SCAN_RETENTION_ORIGIN_LEASE_DAYS: quotaLimit(1, 3650, 30),
+    /**
+     * The bought period of a granted entitlement, counted from the grant. It never shortens the
+     * free window: a revoked entitlement keeps the expiry it was originally granted (this window
+     * when the grant carried none) and an expired one its own `expires_at`, never below the free
+     * window.
+     */
+    SCAN_RETENTION_ENTITLEMENT_DAYS: quotaLimit(1, 3650, REPORT_UNLOCKED_AVAILABILITY_DAYS),
   })
   .superRefine((value, context) => {
     if (!value.DATABASE_URL)
@@ -313,6 +464,81 @@ const retention = base
 
 export function parseWebEnv(input: unknown) {
   return parseEnv(web, input);
+}
+
+/**
+ * The validated checkout configuration of this deployment, or null when it takes no payment.
+ *
+ * Every value here is derived from the parsed web schema, so this function can only ever return a
+ * configuration that already passed the rules above: the credential belongs to the declared
+ * environment, the price is a Paddle price identifier and the secret is a printable token. The
+ * host is not read from anywhere — it is the one this code associates with the environment.
+ *
+ * The returned object holds a live credential, so it is only ever passed to the server-side
+ * adapter inside this process: it is never serialized into a response, a capability, a log line or
+ * a client component's props.
+ */
+export interface PaddleCheckoutConfig {
+  readonly provider: "paddle";
+  readonly environment: PaddleEnvironment;
+  readonly apiKey: string;
+  readonly priceId: string;
+  readonly webhookSecret: string;
+  readonly baseUrl: string;
+}
+
+/** Raw string read of one variable, without validating anything else in the environment. */
+function plainValue(input: unknown, key: string): string | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const value = (input as Record<string, unknown>)[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * Whether these raw values are a complete, coherent Paddle configuration. It is the same rule the
+ * web schema applies — the credential must belong to the declared environment, the price must be a
+ * Paddle price identifier and the secret must be printable — expressed as a total predicate over
+ * exactly the five variables it reads.
+ *
+ * It exists because the interface has to answer "can this deployment take a payment today?" while
+ * rendering a page, and a page must not fail, or lose its capability, because a variable belonging
+ * to another subsystem is missing: this reads no other variable and never throws. Anything
+ * incomplete, malformed, unknown or unreadable is simply `false`, so a deployment that declares a
+ * provider it cannot actually reach shows a disabled control instead of a broken one.
+ */
+export function isPaddleCheckoutConfigured(input: unknown): boolean {
+  if (plainValue(input, "SCAN_CHECKOUT_PROVIDER") !== "paddle") return false;
+  const environment = paddleEnvironmentSchema.safeParse(plainValue(input, "PADDLE_ENVIRONMENT"));
+  if (!environment.success) return false;
+  const apiKey = plainValue(input, "PADDLE_API_KEY");
+  if (apiKey === undefined || !isPaddleApiKeyForEnvironment(apiKey, environment.data)) return false;
+  if (!paddlePriceIdSchema.safeParse(plainValue(input, "PADDLE_PRICE_ID_FULL_REPORT")).success)
+    return false;
+  const webhookSecret = plainValue(input, "PADDLE_WEBHOOK_SECRET");
+  return webhookSecret !== undefined && isProviderCredential(webhookSecret);
+}
+
+export function parseCheckoutEnv(input: unknown): PaddleCheckoutConfig | null {
+  const web = parseWebEnv(input);
+  if (web.SCAN_CHECKOUT_PROVIDER !== "paddle") return null;
+  // The refinement above guarantees these four are present and coherent with the environment;
+  // the guards keep this function honest if the schema is ever relaxed without this being read.
+  const { PADDLE_API_KEY, PADDLE_PRICE_ID_FULL_REPORT, PADDLE_WEBHOOK_SECRET } = web;
+  if (
+    PADDLE_API_KEY === undefined ||
+    PADDLE_PRICE_ID_FULL_REPORT === undefined ||
+    PADDLE_WEBHOOK_SECRET === undefined ||
+    !isPaddleApiKeyForEnvironment(PADDLE_API_KEY, web.PADDLE_ENVIRONMENT)
+  )
+    throw new Error("Invalid environment fields: SCAN_CHECKOUT_PROVIDER");
+  return Object.freeze({
+    provider: "paddle",
+    environment: web.PADDLE_ENVIRONMENT,
+    apiKey: PADDLE_API_KEY,
+    priceId: PADDLE_PRICE_ID_FULL_REPORT,
+    webhookSecret: PADDLE_WEBHOOK_SECRET,
+    baseUrl: PADDLE_API_BASE_URLS[web.PADDLE_ENVIRONMENT],
+  });
 }
 export function parseAuthEnv(input: unknown) {
   return parseEnv(auth, input);

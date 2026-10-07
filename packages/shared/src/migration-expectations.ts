@@ -49,4 +49,12 @@ export const MIGRATION_EXPECTATIONS = Object.freeze([
     name: "011_authentication.sql",
     checksum: "35e5c78adfb2fb2bf388ed158dec667220320968c71b01be3827d509f541ab50",
   },
+  {
+    name: "012_report_entitlements.sql",
+    checksum: "a8cdda949554275a36959469835d046a7cff653b8dd4d02b65a67d5461e248f9",
+  },
+  {
+    name: "013_checkout_intents_and_webhook_inbox.sql",
+    checksum: "35cd0efbc4a60630685468e3ecd47e3385c56f2927eec0181a4e0362fa182037",
+  },
 ] as const);
