@@ -1,4 +1,8 @@
-import { isPaddleCheckoutConfigured, resolveCheckoutCapability } from "@site-compliance/shared";
+import {
+  isPaddleBrowserConfigured,
+  isPaddleServerConfigured,
+  resolveCheckoutCapability,
+} from "@site-compliance/shared";
 import type { CheckoutCapability } from "@site-compliance/shared";
 
 /**
@@ -10,17 +14,27 @@ import type { CheckoutCapability } from "@site-compliance/shared";
  * unrecognised value, so a deployment that declares nothing behaves exactly like one that declares
  * the shipped `none`.
  *
- * A declared provider is only half the answer. `configured` is the other half, read from the same
- * five variables the server adapter and the webhook route use: a deployment that says `paddle`
- * while its credential, its environment, its price or its secret is missing or incoherent is
- * `unavailable`, so the button never promises a payment this process could not start. The check is
- * a total predicate over those variables alone — it cannot throw and it reads nothing from another
- * subsystem, because a page must not fail, or lose its capability, over a variable it never uses.
+ * A declared provider is only the first half of the answer, and the two halves are read
+ * separately: the server one (credential, environment, price, notification secret) from the same
+ * variables the adapter and the webhook route use, the browser one (the publishable client token)
+ * from the variable the checkout route hands over. A deployment that says `paddle` while only one
+ * of the two is complete is reported as exactly that — `server_only` or `browser_only` — and the
+ * control stays inert, because a transaction that no page could open and a page that could open no
+ * transaction are both payments that cannot happen.
+ *
+ * Both checks are total predicates over their own variables alone: they cannot throw and they read
+ * nothing from another subsystem, because a page must not fail, or lose its capability, over a
+ * variable it never uses.
+ *
+ * The token itself never travels here: this function answers with four possible states and carries
+ * no value from the environment at all. The browser receives the token — and only after it has
+ * authenticated and proven it owns the scan — on the answer to the checkout request.
  */
 export function readCheckoutCapability(
   env: Record<string, string | undefined> = process.env,
 ): CheckoutCapability {
   return resolveCheckoutCapability(env.SCAN_CHECKOUT_PROVIDER, {
-    configured: isPaddleCheckoutConfigured(env),
+    server: isPaddleServerConfigured(env),
+    browser: isPaddleBrowserConfigured(env),
   });
 }

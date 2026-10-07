@@ -33,13 +33,15 @@ const TRANSACTION_ID = `txn_${"a".repeat(26)}`;
 const INTENT_ID = "intent_opaque_id";
 const ACCOUNT_ID = "account-1";
 const SCAN_ID = "scan_0123456789abcdefghijklmnop";
+const CLIENT_TOKEN = `test_${"c".repeat(27)}`;
 
 const CONFIG: PaddleCheckoutConfig = {
   provider: "paddle",
   environment: "sandbox",
   apiKey: `pdl_sdbx_apikey_${"a".repeat(40)}`,
   priceId: PRICE_ID,
-  webhookSecret: `pdl_ntfset_${"c".repeat(30)}`,
+  webhookSecret: `pdl_ntfset_${"d".repeat(30)}`,
+  clientToken: CLIENT_TOKEN,
   baseUrl: PADDLE_API_BASE_URLS.sandbox,
 };
 
@@ -178,20 +180,30 @@ describe("the checkout route", () => {
   it("starts one attempt and returns only the browser's half of it", async () => {
     const { response, payload, calls, clientCalls, drafts, storeLoads } = await create();
     expect(response.status).toBe(200);
-    // The whole answer: a version, a status, a transaction and an environment. No price, no
-    // credential, no custom data, no provider response and no URL of the provider's.
+    // The whole answer: a version, a status, a transaction, an environment and the publishable
+    // token Paddle.js is initialized with. No price, no credential, no custom data, no provider
+    // response and no URL of the provider's.
     expect(payload).toEqual({
       apiVersion: CHECKOUT_API_VERSION,
       status: "ready",
       transactionId: TRANSACTION_ID,
       environment: "sandbox",
+      clientToken: CLIENT_TOKEN,
     });
     expect(Object.keys(payload).sort()).toEqual([
       "apiVersion",
+      "clientToken",
       "environment",
       "status",
       "transactionId",
     ]);
+    // The token is the only Paddle value in the answer and the only one a browser may hold: the
+    // API key and the notification secret never leave this process, whatever the client sends.
+    const serialized = JSON.stringify(payload);
+    expect(serialized).not.toContain(CONFIG.apiKey);
+    expect(serialized).not.toContain(CONFIG.webhookSecret);
+    expect(serialized).not.toContain(CONFIG.priceId);
+    expect(serialized).not.toContain(CONFIG.baseUrl);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     // The account and the scan come from the session and the path — never from the body, which is
     // empty and refused when it is not.
@@ -350,6 +362,7 @@ describe("the checkout route", () => {
       status: "ready",
       transactionId: TRANSACTION_ID,
       environment: "sandbox",
+      clientToken: CLIENT_TOKEN,
     });
     expect(reusable.clientCalls).toHaveLength(0);
     expect(reusable.calls).toEqual([
@@ -452,6 +465,27 @@ describe("the checkout route", () => {
       expect(storeLoads()).toBe(0);
       expect(clientCalls).toHaveLength(0);
     }
+  });
+
+  it("creates no transaction for a deployment whose browser half has no publishable token", async () => {
+    // Without a token no page can open a checkout for anything this route would create: the
+    // transaction would be a chargeable object nobody could complete, so it is never created. The
+    // capability reports this deployment as `server_only`, and a client that presses anyway — or
+    // one that simply has a stale page — gets the same sanitized refusal as an unconfigured one.
+    const { response, payload, storeLoads, clientCalls, records } = await create(SCAN_ID, {
+      configuration: () => ({ ...CONFIG, clientToken: null }),
+    });
+    expect(response.status).toBe(503);
+    expect(payload).toEqual({
+      apiVersion: CHECKOUT_API_VERSION,
+      error: "checkout_not_configured",
+    });
+    expect(storeLoads()).toBe(0);
+    expect(clientCalls).toHaveLength(0);
+    // The refusal is logged as a configuration outcome, and the line names the environment it was
+    // read from: nothing is retried, and nothing about the missing value is written down.
+    expect(records).toHaveLength(1);
+    expect(records[0]?.message).toMatch(/outcome:not_configured code:none env:sandbox /);
   });
 
   it("refuses a state the repository would not move, without calling the provider", async () => {

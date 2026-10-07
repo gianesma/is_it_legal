@@ -244,8 +244,13 @@ describe("runtime and publication boundaries", () => {
         // shared PostgreSQL pool and without an ORM. No AI, no provider, no network at import.
         // Keep it excluded from the scanner, worker and rule engine (docs/authentication.md).
         const webAuth = folder === "apps/web" && name === "better-auth";
+        // Web-only checkout: the provider's own browser library, loaded from its CDN by a dynamic
+        // import only after a payment press and confined to apps/web/src/lib/scan-ui/checkout-overlay.ts.
+        // No AI, no provider credential in the page, nothing fetched at import. Keep it excluded from
+        // the scanner, worker and rule engine (docs/security.md).
+        const webCheckout = folder === "apps/web" && name === "@paddle/paddle-js";
         expect(
-          allowed.has(name) || webPdf || webAuth,
+          allowed.has(name) || webPdf || webAuth || webCheckout,
           `Unreviewed runtime dependency: ${name}`,
         ).toBe(true);
       }

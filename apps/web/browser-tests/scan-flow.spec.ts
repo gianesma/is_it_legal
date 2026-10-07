@@ -2,10 +2,9 @@ import { test, expect } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildPreviewResource } from "../src/lib/scan-ui/preview-fixture";
+import { reportPath, running, scanPath, status, terminal } from "./scan-fixture";
 import { renderReportPdf } from "../src/lib/scan-api/report-pdf";
 
-const terminal = buildPreviewResource();
 test("submit, same job, refresh, history, PDF, copy and responsive report", async ({
   page,
   context,
@@ -31,25 +30,12 @@ test("submit, same job, refresh, history, PDF, copy and responsive report", asyn
         headers: { "Content-Disposition": 'attachment; filename="report.pdf"' },
         body: Buffer.from(pdf),
       });
-    if (url.pathname === `/api/v1/scans/${terminal.id}`) {
-      if (processing)
-        return route.fulfill({
-          json: {
-            apiVersion: terminal.apiVersion,
-            id: terminal.id,
-            url: terminal.url,
-            operatorCountry: terminal.operatorCountry,
-            targetMarkets: terminal.targetMarkets,
-            catalogVersion: terminal.catalogVersion,
-            createdAt: terminal.createdAt,
-            updatedAt: terminal.updatedAt,
-            status: "running",
-            phase: "collecting_evidence",
-            attempt: 1,
-          },
-        });
-      return route.fulfill({ json: terminal });
-    }
+    // The status read answers with the projection the server builds: the redacted preview, never
+    // the report, which the status contract refuses and which is served by its own route below.
+    // The projection is also what tells the page it may read the complete resource at all.
+    if (url.pathname === scanPath)
+      return route.fulfill({ json: processing ? running : status("unlocked") });
+    if (url.pathname === reportPath) return route.fulfill({ json: terminal });
     return route.continue();
   });
   await page.goto("/");

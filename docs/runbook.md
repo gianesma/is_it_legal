@@ -202,16 +202,44 @@ ordine:
 5. **Notification destination** verso `https://<host>/api/v1/webhooks/paddle`, con i
    `transaction.*` abilitati. Il segreto mostrato alla creazione va in
    `PADDLE_WEBHOOK_SECRET`.
-6. `SCAN_CHECKOUT_PROVIDER=paddle` e riavvio del web. Verificare con
-   `pnpm production:preflight` che la configurazione sia completa e coerente.
-7. **Prova end-to-end solo in Sandbox**, con una transazione vera di sandbox: aprire un
-   checkout via API, pagare con una carta di test, e verificare la riga di log
-   `checkout.webhook outcome:granted` e l'entitlement attivo. In Sandbox un tentativo
-   ambiguo si riconcilia guardando la dashboard (§17).
+6. **Token client** dell'ambiente (dashboard → Developer Tools → Authentication →
+   Client-side tokens; in alcune versioni della dashboard: My account → Settings →
+   Authentication).
+   Va in `PADDLE_CLIENT_TOKEN`: `test_…` in Sandbox, `live_…` in live, coerente con
+   `PADDLE_ENVIRONMENT`, altrimenti la configurazione è rifiutata all'avvio. È
+   pubblicabile — il browser lo riceve per aprire la transazione già creata — ma va
+   trattato come gli altri valori: nel secret manager, mai nei log, mai in un
+   `.env` committato.
+7. `SCAN_CHECKOUT_PROVIDER=paddle` e riavvio del web. Verificare con
+   `pnpm production:preflight` che la configurazione sia completa e coerente. Se il
+   token client manca, la configurazione resta valida ma la capability è
+   `server_only`: il pulsante non diventa premibile.
+8. **Prima prova end-to-end, solo in Sandbox.** Con la configurazione completa: aprire
+   una scansione propria, premere `Continua al pagamento`, verificare che l'overlay
+   Paddle si apra in italiano con l'importo €8,90 una tantum, pagare con una carta di
+   test, e attendere la schermata di sblocco. Poi controllare nel log la riga
+   `checkout.webhook outcome:granted` e l'entitlement attivo. Le due prove che contano
+   e che nessun test offline può dare: (a) il report si sblocca **dopo** la notifica,
+   non al gesto nel browser; (b) la CSP non blocca né lo script del fornitore né il
+   frame del checkout — se il browser li rifiuta, l'overlay non si apre e la pagina
+   dice che il pagamento non è disponibile, quindi la prima cosa da guardare è la
+   console, non il codice. Un tentativo ambiguo si riconcilia come in §17.
 
-Non serve ancora: Paddle.js, il client-side token, il ritorno del browser. Il checkout non
-si apre in questa versione, e il pulsante dell'interfaccia resta inerte finché il prossimo
-incremento non collega il client.
+**Se la notifica tarda**: dopo un pagamento completato la pagina interroga il proprio
+server per un minuto, poi mostra "Il pagamento è stato ricevuto, ma lo sblocco richiede
+più tempo del previsto. Aggiorna lo stato tra qualche istante." con il comando
+`Aggiorna stato`. Non è un errore di pagamento e non va chiesto di pagare di nuovo.
+In ordine: 1) verificare nel log la notifica `transaction.completed` — se manca,
+controllare la notification destination in Paddle (URL, eventi abilitati, segreto);
+se c'è ma la firma non è valida, verificare `PADDLE_WEBHOOK_SECRET`; se la firma è
+valida e l'esito è `ignored`, il tentativo non era `ready` o il prodotto non
+corrisponde. 2) Se nessuna notifica è arrivata e la transazione risulta pagata nella
+dashboard, riconciliare a mano come in §17. 3) L'utente non deve rifare il pagamento:
+l'entitlement, quando la notifica arriva, si attiva sullo stesso intento, e
+`Aggiorna stato` (o un ricaricamento della pagina) è sufficiente.
+
+**Rimborsi e portale cliente** non sono implementati: si gestiscono dalla dashboard
+Paddle, e un rimborso non revoca l'entitlement (limite dichiarato, non un'omissione).
 
 ## 17. Tentativi di acquisto ambigui e riconciliazione manuale
 

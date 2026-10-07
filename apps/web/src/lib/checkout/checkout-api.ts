@@ -22,11 +22,12 @@ import type { CheckoutStore } from "./store";
 /**
  * `POST /api/v1/scans/{scanId}/checkout`: the server-side half of a purchase.
  *
- * The browser asks for a payment and learns nothing but which environment answered and the
- * identifier of a transaction it may continue. Everything that decides the purchase is here or
- * below it: the account comes from the verified session, the scan from the path, the product from
- * the catalogue, the price, the credential and the host from the validated configuration — and the
- * attempt is a row this process wrote before it called anybody.
+ * The browser asks for a payment and learns nothing but which environment answered, the identifier
+ * of a transaction it may open, and the publishable token Paddle.js is initialized with. Everything
+ * that decides the purchase is here or below it: the account comes from the verified session, the
+ * scan from the path, the product from the catalogue, the price, the credential and the host from
+ * the validated configuration — and the attempt is a row this process wrote before it called
+ * anybody.
  *
  * This route cannot grant anything. It creates an attempt and a transaction; the entitlement
  * exists only after a signed notification has been verified and matched to that attempt.
@@ -172,6 +173,16 @@ export function createCheckoutHandlers(
         log("not_configured", "none", "none");
         return errorResponse("checkout_not_configured", correlation);
       }
+      // The browser half is as necessary as the server half here, and for a reason that is about
+      // the visitor rather than about this process: without the publishable token no page can open
+      // a checkout, and creating a transaction anyway would create a chargeable object nobody
+      // could complete. The capability reports this deployment as `server_only`; a client that
+      // ignores it still gets no transaction.
+      if (config.clientToken === null) {
+        log("not_configured", "none", config.environment);
+        return errorResponse("checkout_not_configured", correlation);
+      }
+      const clientToken = config.clientToken;
       const environment = config.environment;
       const parsed = await readCheckoutRequest(request).catch(() => ({ ok: false }) as const);
       if (!parsed.ok) {
@@ -253,6 +264,7 @@ export function createCheckoutHandlers(
               status: "ready",
               transactionId: stored,
               environment,
+              clientToken,
             },
             200,
             correlation,
@@ -288,6 +300,7 @@ export function createCheckoutHandlers(
             status: "ready",
             transactionId: outcome.transactionId,
             environment,
+            clientToken,
           },
           200,
           correlation,

@@ -14,6 +14,7 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@paddle/paddle-js": "1.6.5",
     "@site-compliance/database": "workspace:*",
     "@site-compliance/scanner-core": "workspace:*",
     "@site-compliance/shared": "workspace:*",

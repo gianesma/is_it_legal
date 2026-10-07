@@ -70,6 +70,48 @@ export function isPaddleApiKeyForEnvironment(key: string, environment: PaddleEnv
 }
 
 /**
+ * The browser half of the same credentials: the publishable token Paddle.js is initialized with.
+ *
+ * It is environment-scoped exactly like the API key — a sandbox token starts with `test_` and a
+ * live one with `live_` — and it is publishable by the provider's own definition: it can only open
+ * a checkout, preview a price and preview a transaction, and Paddle's documentation asks sellers to
+ * put it in the page. It is validated all the same, for two reasons that have nothing to do with
+ * secrecy: a token of the other environment opens a checkout that cannot be paid (a sandbox one on
+ * a live host, or — the direction that matters — a live one opened by a deployment that believes it
+ * is in sandbox), and a value that is not a client token at all (a pasted API key, a webhook
+ * secret, a URL) must never reach a browser bundle in the field Paddle.js is initialized with.
+ */
+const PADDLE_CLIENT_TOKEN_PREFIXES: Readonly<Record<PaddleEnvironment, string>> = Object.freeze({
+  sandbox: "test_",
+  live: "live_",
+});
+
+/**
+ * The body of a client-side token. Paddle documents it as 27 alphanumeric characters; the bound
+ * here is deliberately wider than that single length, because the shape of a publishable value is
+ * the provider's to lengthen and a deployment must not be refused over it. What is *not* widened is
+ * the prefix rule above, which is the fact that binds a token to an environment.
+ */
+const PADDLE_CLIENT_TOKEN_BODY = /^[A-Za-z0-9]{8,64}$/;
+
+/** True only when the token provably belongs to the environment it would open a checkout in. */
+export function isPaddleClientTokenForEnvironment(
+  token: string,
+  environment: PaddleEnvironment,
+): boolean {
+  const prefix = PADDLE_CLIENT_TOKEN_PREFIXES[environment];
+  if (!token.startsWith(prefix)) return false;
+  return PADDLE_CLIENT_TOKEN_BODY.test(token.slice(prefix.length));
+}
+
+/**
+ * The token as it travels to the browser, where the environment is a separate field of the same
+ * answer. The two prefixes are the only ones Paddle issues, and a value that carries neither is
+ * refused by the client before it could be handed to Paddle.js.
+ */
+export const paddleClientTokenSchema = z.string().regex(/^(?:test|live)_[A-Za-z0-9]{8,64}$/);
+
+/**
  * Identifiers as Paddle documents them: a lowercase prefix, an underscore and 26 lowercase
  * alphanumeric characters. They are validated on the way in and on the way out, so a value that
  * does not have that shape never becomes a stored reference and never reaches a query.

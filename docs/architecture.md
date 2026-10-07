@@ -872,11 +872,92 @@ fornitore parte da uno stato pulito.
 Il browser non può concedere accesso: checkout aperto, callback JavaScript di
 successo, URL di ritorno, parametro di query o transaction ID inviato dal client
 non producono alcun effetto, perché nessuno di essi può produrre una firma valida
-e nessuno di essi è mai letto da questo percorso. Paddle.js non è ancora caricato
-e il checkout non si apre nel browser: questo incremento si ferma alla creazione
-server-side della transazione, e il pulsante resta inerte finché il prossimo non
-collega il client-side token. La matrice degli attori è in
-[security.md](security.md).
+e nessuno di essi è mai letto da questo percorso. La matrice degli attori è in
+[security.md](security.md); la metà browser è descritta qui sotto.
+
+### Checkout nel browser: Paddle.js, macchina a stati e attesa dell'entitlement
+
+Il client completa il percorso senza aggiungere una seconda fonte di verità. Il
+pulsante del pre-checkout chiama una rotta sola — `POST
+/api/v1/scans/{scanId}/checkout`, quella dell'incremento precedente — e poi apre
+la transazione che quella rotta ha creato o riutilizzato. Nessun valore del
+percorso commerciale entra nel browser: né il prezzo, né il price ID, né la
+chiave API, né il segreto del webhook.
+
+`lib/scan-ui/checkout-overlay.ts` è l'unico modulo client che nomina il
+fornitore, e la libreria non è importata staticamente: viene _caricata_ da un
+`import()` dinamico valutato dentro `open()`, che gira solo dopo la pressione del
+pulsante. Una pagina aperta, una scansione in corso o una preview in lettura non
+scaricano nulla dal CDN del fornitore, e un report già sbloccato non carica mai la
+libreria. L'istanza inizializzata è tenuta su `globalThis` con chiave
+`ambiente:token`, così un Fast Refresh — che rivaluta il modulo — non inizializza
+la libreria una seconda volta, mentre una configurazione diversa ottiene
+un'istanza diversa. Un'inizializzazione fallita non viene memorizzata: il token
+potrebbe semplicemente non essere utilizzabile in quel momento, e la pressione
+successiva riprova. L'ambiente (`sandbox` o `production`) è dichiarato
+esplicitamente prima dell'inizializzazione e mai dedotto dal prefisso del token o
+da `NODE_ENV`; l'apertura chiede `displayMode: "overlay"`, `variant: "one-page"`,
+tema chiaro e locale italiano, e non passa né `items`, né un price ID, né custom
+data, né un customer, né un `successUrl` — un ritorno a questa pagina
+significherebbe che la pagina può riconoscere un pagamento, e non può.
+
+La macchina a stati del pagamento è una sola unione chiusa dentro il gradino
+`checkout` del funnel (`lib/scan-ui/funnel.ts`): `pre_checkout`,
+`creating_transaction`, `loading_checkout`, `checkout_open`,
+`waiting_for_entitlement`, `unlock_delayed`, `unlocked`, `checkout_error`. Ogni
+effetto parte da una transizione e non da un booleano: la richiesta di transazione
+è avviata dalla pressione e non da un effetto su una fase — un effetto
+rileggerebbe la fase che la richiesta stessa ha appena cambiato, e in sviluppo
+girerebbe due volte, che è esattamente il doppione da non creare. La pressione è
+rifiutata due volte: dal riferimento alla richiesta in volo e dalla stessa guardia
+che la macchina applica all'evento che riceve.
+
+Gli eventi che la libreria riporta sono informazioni non fidate, ridotti a quattro
+fatti: `checkout.completed`, `checkout.closed`, un errore di pagamento e un
+avviso. I loro payload non sono inoltrati, mostrati o registrati; il transaction ID
+di un evento è confrontato una volta con quello aperto e poi dimenticato.
+`checkout.completed` non concede nulla: chiude lo stato di pagamento, mostra
+"Pagamento ricevuto, stiamo sbloccando il report" e avvia una lettura del server.
+`checkout.closed` riporta al pre-checkout senza errore e senza avviare una seconda
+transazione. Un errore diventa una frase italiana di questo build, mai un testo del
+fornitore. Un avviso è ignorato finché la finestra è aperta — il pagamento può
+ancora concludersi, e uno stato di errore qui rifiuterebbe proprio l'evento che lo
+riporta — e diventa una indisponibilità sanificata solo quando non c'è più nulla
+di aperto. Un evento che non è uno dei quattro è ignorato.
+
+L'attesa che segue un pagamento è un'attesa sul server, non sul fornitore:
+`watchScan` rilegge la proiezione commerciale già esistente ogni 2 secondi per un
+budget complessivo di 60 secondi, si interrompe su smontaggio, navigazione, nuova
+pressione ed entitlement attivo, e non crea né una scansione né una transazione.
+Se il server dichiara l'entitlement, il report completo viene riletto e il paywall
+è sostituito dal report con i suoi export; se la notifica tarda, la pagina dice
+"Il pagamento è stato ricevuto, ma lo sblocco richiede più tempo del previsto.
+Aggiorna lo stato tra qualche istante." e offre un solo comando, `Aggiorna stato`,
+che è una lettura in più. Non suggerisce di pagare di nuovo, perché nulla è andato
+perso.
+
+Il documento della pagina di scansione porta una Content Security Policy propria
+(`lib/csp.ts`, applicata da `src/proxy.ts` con matcher `/scans/:scanId`): nonce per
+richiesta, `strict-dynamic`, nessun `unsafe-eval` in produzione, e le sole origini
+Paddle necessarie — l'host dello script, quello del foglio di stile dell'ambiente,
+il frame del checkout e i due endpoint di connessione. Un deployment senza
+fornitore riceve una policy che non nomina alcun host di pagamento, e nessuna
+altra pagina dell'applicazione riceve una policy o un'origine in più. La tabella
+delle origini, con la ragione di ciascuna, è nel modulo stesso.
+
+Il token client è l'unico valore Paddle ammesso nel browser, è pubblicabile per
+definizione e arriva solo nella risposta della rotta di checkout, dopo che il
+chiamante ha autenticato e dimostrato di possedere la scansione: non compare in un
+log, non è restituito a un chiamante anonimo, non è letto da una rotta non
+commerciale e non è mai scritto in `localStorage`, `sessionStorage`, cookie o
+IndexedDB. All'apertura del checkout il fornitore riceve dati tecnici del browser,
+l'indirizzo IP, il transaction ID e ciò che l'acquirente digita nella sua finestra;
+i dati di pagamento sono gestiti direttamente da Paddle e questa applicazione non
+riceve né conserva numero di carta, CVV o dettagli del metodo di pagamento.
+
+**Nessun pagamento reale è stato eseguito.** Il percorso è coperto da test offline
+con una libreria iniettata e da test browser con una libreria finta, e la
+procedura per la prima prova in Sandbox è in [runbook.md](runbook.md).
 
 ### Semantica terminale e copertura tecnica
 

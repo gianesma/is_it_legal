@@ -334,18 +334,18 @@ memorizzato, la cui transazione corrisponde al prodotto e al prezzo configurati.
 Tutto il resto è, per costruzione, incapace di farlo. La matrice seguente è la
 regola di fiducia di questo incremento, e ogni riga è coperta da un test offline.
 
-| Attore o evento                                                       | Può creare un entitlement? | Perché                                                                                                             |
-| --------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Browser: apertura del checkout, callback JS di successo, redirect     | **No**                     | Nessuno di questi eventi esiste in questo incremento e nessuno è letto: il percorso di concessione non li riceve   |
-| Browser: URL di ritorno, parametro di query, transaction ID nel corpo | **No**                     | Il corpo della rotta di checkout è l'oggetto vuoto; la concessione legge la riga interna, mai un valore del client |
-| Client HTTP non autenticato                                           | **No**                     | `POST …/checkout` risponde `401` prima di qualunque query; il webhook non ha sessioni ma richiede una firma valida |
-| Account non proprietario della scansione                              | **No**                     | Proprietà risolta dal database (riga del tentativo e `scan_jobs`), risposta `404` non enumerabile                  |
-| Notifica Paddle con firma mancante, errata, malformata o scaduta      | **No**                     | Rifiuto prima del parsing; il pool non viene nemmeno aperto                                                        |
-| Notifica Paddle autentica ma duplicata                                | **No (una sola volta)**    | Chiave primaria `(provider, event_id)`: il replay restituisce l'esito già memorizzato                              |
-| Notifica autentica che non corrisponde a un tentativo memorizzato     | **No**                     | Registrata come evento ignorato con codice sanitizzato; la transazione non è mai abbinata per posizione o importo  |
-| Tentativo `pending`, `creating`, `failed` o `expired`                 | **No**                     | Solo `ready` e `completed` possono portare una transazione memorizzata, ed è un invariante del database            |
-| Errore PostgreSQL durante la concessione                              | **No**                     | La transazione scrive entitlement, stato dell'intento ed evento insieme: il rollback non lascia nulla              |
-| Operatore con accesso al database                                     | Sì, deliberatamente        | La riconciliazione manuale è l'unica via per un tentativo ambiguo, ed è documentata in [runbook.md](runbook.md)    |
+| Attore o evento                                                       | Può creare un entitlement? | Perché                                                                                                                                    |
+| --------------------------------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Browser: apertura del checkout, callback JS di successo, redirect     | **No**                     | Gli eventi del client sono quattro fatti non fidati: chiudono uno stato o avviano una lettura, e il percorso di concessione non li riceve |
+| Browser: URL di ritorno, parametro di query, transaction ID nel corpo | **No**                     | Il corpo della rotta di checkout è l'oggetto vuoto; la concessione legge la riga interna, mai un valore del client                        |
+| Client HTTP non autenticato                                           | **No**                     | `POST …/checkout` risponde `401` prima di qualunque query; il webhook non ha sessioni ma richiede una firma valida                        |
+| Account non proprietario della scansione                              | **No**                     | Proprietà risolta dal database (riga del tentativo e `scan_jobs`), risposta `404` non enumerabile                                         |
+| Notifica Paddle con firma mancante, errata, malformata o scaduta      | **No**                     | Rifiuto prima del parsing; il pool non viene nemmeno aperto                                                                               |
+| Notifica Paddle autentica ma duplicata                                | **No (una sola volta)**    | Chiave primaria `(provider, event_id)`: il replay restituisce l'esito già memorizzato                                                     |
+| Notifica autentica che non corrisponde a un tentativo memorizzato     | **No**                     | Registrata come evento ignorato con codice sanitizzato; la transazione non è mai abbinata per posizione o importo                         |
+| Tentativo `pending`, `creating`, `failed` o `expired`                 | **No**                     | Solo `ready` e `completed` possono portare una transazione memorizzata, ed è un invariante del database                                   |
+| Errore PostgreSQL durante la concessione                              | **No**                     | La transazione scrive entitlement, stato dell'intento ed evento insieme: il rollback non lascia nulla                                     |
+| Operatore con accesso al database                                     | Sì, deliberatamente        | La riconciliazione manuale è l'unica via per un tentativo ambiguo, ed è documentata in [runbook.md](runbook.md)                           |
 
 L'endpoint di notifica non usa un IP allowlist e non ne ha bisogno: un allowlist
 è un controllo di rete che non autentica il contenuto, mentre la firma HMAC
@@ -365,6 +365,35 @@ segreto o un calcolo di firma in un bundle del browser. `shared/checkout.ts`
 espone alla pagina solo tre campi (`schemaVersion`, `provider`, `status`): nessuna
 chiave, nessun prezzo, nessun host, nessun segreto raggiunge l'interfaccia, e un
 test lo verifica per assenza sul valore serializzato.
+
+Il **token client** è l'unica eccezione, ed è pubblicabile per definizione: non
+ha privilegi sull'account, serve solo ad aprire nel browser una transazione che il
+server ha già creato, e arriva soltanto nella risposta di `POST
+/api/v1/scans/{scanId}/checkout`, cioè dopo che il chiamante ha autenticato ed è
+risultato proprietario della scansione. Non compare in un log, non è restituito a
+un chiamante anonimo, non è letto da una rotta non commerciale, non è confuso con
+la chiave API (prefissi distinti, validati contro l'ambiente dichiarato) e non è
+mai scritto in `localStorage`, `sessionStorage`, cookie applicativi o IndexedDB —
+nessuna di queste memorie è usata dal percorso di pagamento, e i test lo
+verificano contando le loro voci dopo un flusso completo. Il price ID non viene
+inviato al browser in alcuna forma: il browser conosce solo il transaction ID, e
+un transaction ID non sblocca nulla.
+
+La pagina di scansione è anche l'unica superficie con una **Content Security
+Policy** (`lib/csp.ts`), perché è l'unica che carica uno script di terze parti. La
+policy è costruita come funzione pura, quindi è verificabile senza server, e
+applicata da `src/proxy.ts` con matcher `/scans/:scanId`: nonce per richiesta su
+`script-src` con `strict-dynamic`, nessun `unsafe-eval` in produzione,
+`frame-ancestors 'none'`, `object-src 'none'`, e le sole origini Paddle
+necessarie — host dello script, host del foglio di stile dell'ambiente, host del
+frame del checkout e i due endpoint di connessione — senza alcun wildcard e senza
+un `*.paddle.com`. Un deployment senza fornitore completo (entrambe le metà: server
+e browser) riceve una policy che non nomina alcun host di pagamento, e una
+configurazione sandbox non può raggiungere gli host live. Nessun'altra pagina
+riceve una policy o un'origine aggiuntiva: la modifica non può indebolire una
+pagina che non tocca. Le origini aggiunte e la loro ragione sono elencate nel
+modulo, e la prima prova in Sandbox è ciò che trasforma quell'elenco in un elenco
+verificato.
 
 Ciò che una notifica lascia nel database è deliberatamente povero: sei fatti
 dell'evento, lo stato di elaborazione e un codice di risultato. Il corpo non è

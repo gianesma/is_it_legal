@@ -37,6 +37,35 @@ const CHECKOUT_PROVIDER_REGISTRY: Readonly<Record<CheckoutProvider, boolean>> = 
 });
 
 /**
+ * The four states a deployment can be in, as one closed set. A payment needs two halves to exist,
+ * and they are configured (and can be missing) separately:
+ *
+ * - the *server* half — the API credential, the price, the notification secret — with which this
+ *   process can create a transaction and recognize the notification that grants access;
+ * - the *browser* half — the publishable client token — without which no page can initialize
+ *   Paddle.js and open a checkout for that transaction.
+ *
+ * Splitting the answer this way is what keeps the interface honest in either direction. A
+ * deployment with only the server half could create a real transaction that no visitor could ever
+ * complete; one with only the browser half could load Paddle.js and then fail to create anything.
+ * Both are reported as what they are, and neither lights up the payment control:
+ *
+ * - `disabled`: no provider is declared here (or the declaration is unreadable): nothing can start.
+ * - `server_only`: the server half is complete, the browser half is not configured.
+ * - `browser_only`: the token is configured, the server half is incomplete.
+ * - `available`: both halves are complete and coherent with the same environment — the only state
+ *   in which a visitor may start a payment.
+ */
+export const CHECKOUT_CAPABILITY_STATUSES = [
+  "disabled",
+  "server_only",
+  "browser_only",
+  "available",
+] as const;
+export const checkoutCapabilityStatusSchema = z.enum(CHECKOUT_CAPABILITY_STATUSES);
+export type CheckoutCapabilityStatus = z.infer<typeof checkoutCapabilityStatusSchema>;
+
+/**
  * Closed contract. `status` is the only field the interface branches on; `provider` names what
  * would take the payment if there were one, it is never rendered and never reaches a log, a URL
  * or an error message.
@@ -44,35 +73,44 @@ const CHECKOUT_PROVIDER_REGISTRY: Readonly<Record<CheckoutProvider, boolean>> = 
 export const checkoutCapabilitySchema = z.strictObject({
   schemaVersion: z.literal(CHECKOUT_SCHEMA_VERSION),
   provider: checkoutProviderSchema,
-  status: z.enum(["available", "unavailable"]),
+  status: checkoutCapabilityStatusSchema,
 });
 
 export type CheckoutCapability = z.infer<typeof checkoutCapabilitySchema>;
 
+/** The one status a payment control may become pressable in, so the rule exists in one place. */
+export function isCheckoutAvailable(capability: CheckoutCapability): boolean {
+  return capability.status === "available";
+}
+
 /**
- * The one mapping from configuration to capability, and it is total: an unreadable or unknown
- * value is not a reason to fail a page render, and it fails closed to the same answer as a
- * deployment that declared no provider at all. A provider this build knows but cannot start is
- * unavailable as well — the operator's declaration never turns into a promise the code cannot
- * keep.
+ * The one mapping from a declaration and its two halves to a capability, and it is total: an
+ * unreadable or unknown value is not a reason to fail a page render, and it fails closed to the
+ * same answer as a deployment that declared no provider at all. A provider this build knows but
+ * cannot start is `disabled` as well — the operator's declaration never turns into a promise the
+ * code cannot keep.
  *
- * `configured` is the second half of the same honesty, and it defaults to the optimistic answer
- * only because the caller that does not know is the one that read nothing at all: a deployment
- * that declares `paddle` while its credential, its price or its secret is missing or incoherent
- * is `unavailable`, not `available`. A declared provider whose configuration was never validated
- * must never light up a payment button.
+ * Both halves are required arguments on purpose. There is no optimistic default to inherit: a
+ * caller that has not read a half cannot accidentally claim it, and the compiler refuses the call
+ * that would have to guess. A declared provider whose configuration was never validated must never
+ * light up a payment button.
  */
 export function resolveCheckoutCapability(
   provider: unknown,
-  options: { configured?: boolean } = {},
+  halves: { readonly server: boolean; readonly browser: boolean },
 ): CheckoutCapability {
   const parsed = checkoutProviderSchema.safeParse(provider);
   const known: CheckoutProvider = parsed.success ? parsed.data : "none";
-  const usable = CHECKOUT_PROVIDER_REGISTRY[known] && options.configured !== false;
+  let status: CheckoutCapabilityStatus = "disabled";
+  if (CHECKOUT_PROVIDER_REGISTRY[known]) {
+    if (halves.server && halves.browser) status = "available";
+    else if (halves.server) status = "server_only";
+    else if (halves.browser) status = "browser_only";
+  }
   return checkoutCapabilitySchema.parse({
     schemaVersion: CHECKOUT_SCHEMA_VERSION,
     provider: known,
-    status: usable ? "available" : "unavailable",
+    status,
   });
 }
 
@@ -83,7 +121,7 @@ export function resolveCheckoutCapability(
 export const NO_CHECKOUT_CAPABILITY: CheckoutCapability = checkoutCapabilitySchema.parse({
   schemaVersion: CHECKOUT_SCHEMA_VERSION,
   provider: "none",
-  status: "unavailable",
+  status: "disabled",
 });
 
 /* ------------------------------------------------------------ Checkout intent */

@@ -12,6 +12,7 @@ import type { ReadReportResult } from "./client";
 import { claimScan, readAuthSession, requestAuthCode, verifyAuthCode } from "./auth-client";
 import type { ClaimScanResult, RequestCodeResult, VerifyCodeResult } from "./auth-client";
 import { watchScan } from "./polling";
+import { ENTITLEMENT_POLL_BUDGET_MS, ENTITLEMENT_POLL_SCHEDULE } from "./polling";
 import { isTerminalScan, SCAN_PHASE_LABELS, SCAN_STATUS_LABELS } from "./summary";
 import { targetHostname } from "./report-view";
 import { ReportView } from "./report-presenter";
@@ -19,7 +20,17 @@ import { ScanPreview } from "./scan-preview";
 import { UnlockPanel } from "./unlock-panel";
 import { AuthDialog } from "./auth-dialog";
 import { PreCheckout } from "./pre-checkout";
-import { checkoutEnabled, funnelReducer, initialFunnelState, unlockAction } from "./funnel";
+import { startCheckout } from "./checkout-client";
+import { createCheckoutOverlay } from "./checkout-overlay";
+import type { CheckoutOverlayEvent } from "./checkout-overlay";
+import {
+  checkoutAvailable,
+  checkoutEnabled,
+  checkoutPhase,
+  funnelReducer,
+  initialFunnelState,
+  unlockAction,
+} from "./funnel";
 import type { FunnelNotice, SessionState } from "./funnel";
 
 /**
@@ -265,6 +276,172 @@ export function ScanPageClient({
     return () => controller.abort();
   }, [scanId, funnel.step]);
 
+  /* --------------------------------------------------------------- The payment */
+
+  /**
+   * The state the press handler reads. A handler keeps the closure it was created with, and the
+   * press that starts a payment is a chargeable request: the one it must never repeat is the one it
+   * already sent. This reference is refreshed on every render, so the guard below always sees the
+   * phase the control was rendered from rather than the one that existed when the handler was made.
+   */
+  const latest = useRef(funnel);
+  useEffect(() => {
+    latest.current = funnel;
+  }, [funnel]);
+
+  /** The press in flight. Null when nothing is being started, which is when a press is allowed. */
+  const press = useRef<AbortController | null>(null);
+  /**
+   * The transaction this page handed to the checkout library, and the only use it is ever put to:
+   * telling apart an event about the window that is open from one about a window that is not. It is
+   * held in memory, compared once, and never stored, sent back, logged or shown.
+   */
+  const opened = useRef<string | null>(null);
+
+  /**
+   * What the checkout library reports, and everything this page is willing to do with it.
+   *
+   * None of these events grants anything. They arrive from a window this application does not
+   * control, on a channel it does not authenticate, and the one that can lead to access — a
+   * completed payment — leads to a *read* of this application's own server, which answers with a
+   * state it verified itself. So nothing here writes a flag, unlocks a section, builds an export or
+   * forwards a payload: the events are narrowed to four facts, three of which only move a screen.
+   */
+  const onCheckoutEvent = useCallback((event: CheckoutOverlayEvent) => {
+    switch (event.kind) {
+      case "completed":
+        // An event about another transaction is not this page's business. One that names none is
+        // still taken as a hint to ask the server: the only thing it can cause is a read, and
+        // refusing it would leave somebody who has paid in front of a paywall.
+        if (event.transactionId !== null && event.transactionId !== opened.current) return;
+        dispatch({ type: "payment_received" });
+        return;
+      case "closed":
+        dispatch({ type: "checkout_closed" });
+        return;
+      case "failed":
+        dispatch({ type: "checkout_refused", notice: "checkout_failed" });
+        return;
+      case "warning":
+        // A warning says something inside the window needs attention. It becomes one sanitized
+        // sentence, and only while no checkout is on screen: once the buyer is inside it the
+        // payment may still complete, and an error state here would make this page refuse the very
+        // event that reports it.
+        if (checkoutPhase(latest.current).kind === "checkout_open") return;
+        dispatch({ type: "checkout_refused", notice: "checkout_unavailable" });
+        return;
+    }
+  }, []);
+
+  /**
+   * The press — the only thing in this application that can start a purchase.
+   *
+   * It runs from the click and not from an effect on a phase, on purpose: the request it makes is
+   * chargeable, and an effect would run again on the re-render the request itself causes, twice in
+   * development, which is exactly the duplicate this must not create. So the press is the
+   * transition, and it is refused twice over — while another press is in flight, and by the same
+   * guard the machine applies to the event it dispatches.
+   */
+  const onContinue = useCallback(() => {
+    if (press.current !== null) return;
+    if (!checkoutEnabled(latest.current)) return;
+    const controller = new AbortController();
+    press.current = controller;
+    dispatch({ type: "checkout_started" });
+    void (async () => {
+      try {
+        const result = await startCheckout(scanId, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (result.kind === "already_unlocked") {
+          // The entitlement was granted between the page load and this press — the notification of
+          // an earlier payment, most likely. Nothing was created and nothing is owed: this is a
+          // read, and the wait below is the read that answers it.
+          dispatch({ type: "checkout_already_unlocked" });
+          return;
+        }
+        if (result.kind === "in_progress") {
+          dispatch({ type: "checkout_refused", notice: "checkout_pending" });
+          return;
+        }
+        if (result.kind !== "ready") {
+          dispatch({ type: "checkout_refused", notice: "checkout_unavailable" });
+          return;
+        }
+        dispatch({ type: "transaction_ready" });
+        opened.current = result.transactionId;
+        const overlay = createCheckoutOverlay({
+          environment: result.environment,
+          clientToken: result.clientToken,
+          onEvent: onCheckoutEvent,
+        });
+        const outcome = await overlay.open(result.transactionId);
+        if (controller.signal.aborted) return;
+        if (outcome.kind === "opened") dispatch({ type: "checkout_opened" });
+        else dispatch({ type: "checkout_refused", notice: "checkout_unavailable" });
+      } finally {
+        // The press is over once the window is on screen. From there the machine's phase is what
+        // keeps a second request from being sent, and this reference is free for the next attempt.
+        if (press.current === controller) press.current = null;
+      }
+    })();
+  }, [scanId, onCheckoutEvent]);
+
+  const onRefresh = useCallback(() => dispatch({ type: "checkout_refresh" }), []);
+
+  /**
+   * The wait that follows a completed payment, and it is a wait on this application's server.
+   *
+   * The provider's event said the buyer paid. It did not say the report is unlocked, because
+   * nothing in a browser can say that: the only thing that grants access is the notification this
+   * server verified for itself. So the page asks its own server for the same commercial projection
+   * the visitor already reads, every two seconds for a short minute, and then stops and says so.
+   *
+   * One effect, on one phase: a re-render cannot start a second wait, and the cleanup cancels this
+   * one on unmount, on navigation, on a new press and on the entitlement arriving. It creates no
+   * scan and no transaction — the only requests it makes are reads.
+   */
+  useEffect(() => {
+    if (funnel.payment.kind !== "waiting_for_entitlement") return;
+    const controller = new AbortController();
+    void watchScan<ScanStatusV1>(
+      (signal) => readScanStatus(scanId, { signal }),
+      (status) =>
+        (status.status === "completed" || status.status === "partial") &&
+        status.preview.commercial === "unlocked",
+      {
+        signal: controller.signal,
+        schedule: ENTITLEMENT_POLL_SCHEDULE,
+        budgetMs: ENTITLEMENT_POLL_BUDGET_MS,
+      },
+    ).then(async (outcome) => {
+      if (controller.signal.aborted) return;
+      // Anything that is not the server saying the report is unlocked — a wait that ran out, a
+      // projection still locked, a service that could not answer — is the delayed case: the payment
+      // stands, nothing was lost, and the visitor is offered to ask again rather than to pay again.
+      if (outcome.kind !== "terminal") {
+        dispatch({ type: "entitlement_pending" });
+        return;
+      }
+      const read = await readReport(scanId, { signal: controller.signal }).catch(() => null);
+      if (controller.signal.aborted) return;
+      if (read === null || read.kind !== "unlocked") {
+        dispatch({ type: "entitlement_pending" });
+        return;
+      }
+      // The report is read before it is shown, and the two facts are set together: the projection
+      // that now agrees with the server, and the complete report itself. The paywall is replaced by
+      // the report, exports included, and only here — a browser event never did that.
+      setResource(outcome.resource);
+      setReport(read.resource);
+      dispatch({ type: "entitlement_active" });
+    });
+    return () => controller.abort();
+  }, [scanId, funnel.payment.kind]);
+
+  // Leaving the page cancels whatever the payment was doing: an answer that arrives after the
+  // component is gone must not decide anything, and the request it belongs to is left behind.
+  useEffect(() => () => press.current?.abort(), []);
+
   // Focus returns to the control that opened the dialog, and only after it has been open: a modal
   // that closes without giving the focus back leaves a keyboard user at the top of the document.
   const dialogOpen = funnel.dialog.kind !== "closed";
@@ -345,7 +522,12 @@ export function ScanPageClient({
             }}
           />
         ) : terminal && funnel.step === "checkout" ? (
-          <PreCheckout enabled={checkoutEnabled(funnel)} />
+          <PreCheckout
+            enabled={checkoutAvailable(funnel)}
+            phase={checkoutPhase(funnel)}
+            onContinue={onContinue}
+            onRefresh={onRefresh}
+          />
         ) : terminal ? (
           <>
             <ScanPreview

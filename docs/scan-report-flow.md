@@ -35,16 +35,23 @@ mostrati risultati prima del report terminale.
    negato e solo l'account proprietario vede il job. Se la sessione cade prima
    del riscatto la pagina torna al passo dell'indirizzo senza perdere la
    scansione.
-5. **Pre-checkout, pagamento non ancora disponibile**: con la scansione riscatta
-   e nessun entitlement attivo la pagina mostra il riepilogo del prodotto —
-   importo, pagamento una tantum, un solo report, disponibilità di 365 giorni,
-   contenuti inclusi — con il pulsante `Pagamento non ancora disponibile`.
-   L'indisponibilità è una capability risolta sul server
-   (`resolveCheckoutCapability`, registro chiuso con il solo `none`) e passata
-   alla pagina come proprietà: nessun pagamento viene simulato, nessun
-   entitlement creato, nessun URL inventato, nessuna pagina esterna aperta e
-   nessun successo mostrato. L'unico ingresso di scrittura resta
-   `grantReportEntitlement`, riservato a codice interno attendibile o a un futuro
+5. **Pre-checkout e pagamento**: con la scansione riscattata e nessun entitlement
+   attivo la pagina mostra il riepilogo del prodotto — importo, pagamento una
+   tantum, un solo report, disponibilità di 365 giorni, contenuti inclusi — con il
+   pulsante `Continua al pagamento`. La disponibilità è una capability risolta sul
+   server (`resolveCheckoutCapability` in `shared/checkout.ts`, registro chiuso
+   `none` | `paddle`) e passata alla pagina come proprietà: senza fornitore, o con
+   una configurazione incompleta, il pulsante è inattivo e dice `Pagamento non
+ancora disponibile`. Con il fornitore completo il click chiede al server la
+   transazione (`POST /api/v1/scans/{id}/checkout`, body vuoto) e apre il checkout
+   Paddle in overlay sopra la pagina; la libreria del fornitore è caricata solo
+   dopo quel click. Nessun pagamento viene simulato, nessun entitlement creato dal
+   browser, nessun URL inventato e nessun successo mostrato: l'evento
+   `checkout.completed` chiude lo stato e avvia una lettura del server, e il
+   report compare solo quando la proiezione risponde `"unlocked"`, cioè dopo la
+   notifica firmata. Se la notifica tarda, la pagina lo dice e offre
+   `Aggiorna stato` — non un secondo pagamento. L'unico ingresso di scrittura
+   resta `grantReportEntitlement`, riservato a codice interno attendibile o al
    webhook dopo la verifica della propria firma; un rifiuto `402` non contiene
    alcun indizio su come sbloccare il report.
 6. **Contenuto completo**: quando la preview vale `"unlocked"`, la pagina chiama
@@ -95,11 +102,13 @@ PDF, JSON e prompt. Quando la sessione scade si torna al passo dell'indirizzo
 senza perdere la scansione, e la pagina non mostra mai la differenza tra
 entitlement assente, scaduto o revocato.
 
-Limiti residui: il pagamento non è ancora possibile — Paddle è l'incremento
-successivo — e nessuna email reale parte senza un adapter di invio configurato;
+Limiti residui: nessun pagamento reale è stato eseguito — il flusso di checkout è
+verificato con una libreria Paddle finta, e la prima prova in Sandbox resta da
+fare — e nessuna email reale parte senza un adapter di invio configurato;
 con l'autenticazione disattivata l'invito è visibile ma non attivo e il dialogo
 non si apre. Le verifiche stanno nei test DOM e browser con adapter iniettati
-(`unlock-funnel.test.tsx`, `browser-tests/unlock-funnel.spec.ts`), senza endpoint
+(`unlock-funnel.test.tsx`, `browser-tests/unlock-funnel.spec.ts` e
+`browser-tests/payment.spec.ts`), senza endpoint
 di test e senza bypass di runtime.
 
 La sintesi usa le categorie esclusive del presenter: `not_observed_static` resta

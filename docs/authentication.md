@@ -40,7 +40,10 @@ inviata né verificata** in quel lavoro — mancano ancora dominio verificato,
 chiave e mittente reali. All'epoca non esistevano entitlement né metadati di pagamento;
 l'entitlement del report è arrivato con l'incremento successivo (migrazione 012,
 descritta in [database.md](database.md)): è provider-neutral, non contiene
-l'email e nessuna route di questo modulo lo legge o lo scrive.
+l'email e nessuna route di questo modulo lo legge o lo scrive. Il checkout Paddle
+è arrivato più tardi ancora (vedi [product-scope.md](product-scope.md)) e non ha
+toccato questo modulo: l'autenticazione resta l'unico modo di stabilire chi è il
+chiamante, e nessuna route di pagamento legge un'identità da altrove.
 
 ## Architettura dell'identità
 

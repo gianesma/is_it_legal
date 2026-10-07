@@ -51,12 +51,15 @@ const CORRELATION = "correlation-test-1";
 const NOW_MS = Date.parse("2026-10-07T09:00:00.000Z");
 const NOW_SECONDS = Math.floor(NOW_MS / 1000);
 
+const CLIENT_TOKEN = `test_${"c".repeat(27)}`;
+
 const CONFIG: PaddleCheckoutConfig = {
   provider: "paddle",
   environment: "sandbox",
   apiKey: `pdl_sdbx_apikey_${"a".repeat(40)}`,
   priceId: PRICE_ID,
   webhookSecret: SECRET,
+  clientToken: CLIENT_TOKEN,
   baseUrl: PADDLE_API_BASE_URLS.sandbox,
 };
 

@@ -157,7 +157,7 @@ prodotto, provider e riferimento solo da codice interno attendibile — la notif
 Paddle dopo la verifica della propria firma, oppure un test — e mai da un corpo o
 da una query HTTP.
 
-### Checkout lato server: cosa esiste e cosa manca
+### Checkout lato server: intento, transazione e concessione
 
 Con il provider `paddle` configurato il server sa avviare un acquisto:
 `POST /api/v1/scans/{scanId}/checkout` crea o riusa un tentativo per quella
@@ -167,14 +167,35 @@ via sola: la notifica firmata `transaction.completed`, verificata contro il
 tentativo memorizzato. Il browser non può concedere nulla — né un callback
 JavaScript, né un redirect di ritorno, né un parametro di query, né un transaction
 ID inviato dal client — e la matrice di fiducia in [security.md](security.md) lo
-dichiara riga per riga. Il pulsante però resta inerte: Paddle.js e l'apertura del
-checkout nel browser sono l'incremento successivo.
+dichiara riga per riga.
+
+### Checkout nel browser: dal pulsante all'entitlement
+
+Con il fornitore completo (backend Paddle **e** token client configurati) il
+pulsante `Continua al pagamento` avvia il flusso: chiede al server la transazione
+già preparata, apre il checkout Paddle in overlay sopra la pagina e attende che
+la notifica firmata renda attivo l'entitlement. Il browser non carica nulla del
+fornitore prima di quel click — non alla scansione, non all'apertura della
+preview, e mai se il report è già sbloccato — e non decide nulla: l'esito
+`checkout.completed` del checkout è un fatto di interfaccia che chiude lo stato e
+avvia una lettura del server, non una prova di pagamento. Il report completo
+compare soltanto quando la proiezione commerciale risponde che il diritto è
+attivo, cioè dopo la notifica verificata; nessun evento, nessun redirect e nessun
+parametro possono anticiparlo. La schermata distingue la creazione della
+transazione dal caricamento del checkout, l'attesa dalla sua scadenza: se la
+notifica tarda, dice che il pagamento è stato ricevuto e che lo sblocco richiede
+più tempo, e offre `Aggiorna stato` invece di chiedere di pagare di nuovo. Ogni
+fase è uno stato esplicito della macchina a stati in `lib/scan-ui/funnel.ts`, e
+ogni effetto parte da una transizione, non da un booleano letto a ogni
+re-render — dettagli in
+[architecture.md](architecture.md#checkout-nel-browser-paddlejs-macchina-a-stati-e-attesa-dellentitlement).
 
 ### Limiti dichiarati di questo incremento
 
-Nessun pagamento può ancora partire dal browser: il backend Paddle esiste, ma
-l'apertura del checkout è l'incremento successivo, e fino ad allora la schermata
-pre-checkout resta l'ultima fermata dell'interfaccia. La preview gratuita dura 7 giorni dalla conclusione della
+Nessun pagamento reale è stato eseguito: il flusso è completo e verificato con
+una libreria Paddle finta — nessuna chiamata al fornitore, nessun checkout
+Sandbox, nessuna notifica reale — quindi la prima prova in Sandbox resta da fare
+(procedura in [runbook.md](runbook.md)). La preview gratuita dura 7 giorni dalla conclusione della
 scansione, ma il report completo non è compreso in quei 7 giorni: la proiezione
 gratuita e il contenuto completo restano due cose diverse. L'interfaccia non
 promette conformità, certificazione, esito legale o correzione automatica.
@@ -183,7 +204,7 @@ promette conformità, certificazione, esito legale o correzione automatica.
 
 Crawling completo, browser automation, scansioni avviabili dalla UI/CLI, deduzione automatica della legge applicabile, catalogo di
 leggi pronto all'uso, code e scheduler reali, schema/driver PostgreSQL,
-checkout nel browser (Paddle.js), abbonamenti, coupon e pacchetti,
+abbonamenti, coupon e pacchetti, portale cliente, rimborsi,
 invio reale delle email,
 AI/API esterne, dashboard, deploy e branding.
 

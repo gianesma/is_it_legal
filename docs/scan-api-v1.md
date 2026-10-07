@@ -181,26 +181,32 @@ sessione account valida, che sia anche proprietaria della scansione; una
 scansione non terminale risponde `checkout_unavailable`, e l'account non
 proprietario riceve lo stesso `404 / not_found` di una scansione inesistente.
 
-La risposta è minimale e pubblica — nessuna credenziale, nessun price ID, nessuna
-custom data, nessun URL arbitrario, nessuna risposta del fornitore:
+La risposta è minimale e pubblica — nessuna credenziale server, nessun price ID,
+nessuna custom data, nessun URL arbitrario, nessuna risposta del fornitore:
 
 ```json
 {
-  "apiVersion": "v1",
+  "apiVersion": "1",
   "status": "ready",
   "transactionId": "txn_...",
-  "environment": "sandbox"
+  "environment": "sandbox",
+  "clientToken": "test_..."
 }
 ```
 
 `status` è `ready` quando esiste una transazione una tantum da usare per il
 pagamento, `already_unlocked` quando il report è già sbloccato (in quel caso non
 c'è `transactionId` e nulla viene creato: lo stesso report non si vende due
-volte). `environment` è quello configurato, così il browser saprà in un
-incremento successivo con quale ambiente dialogare. `transactionId` è
-l'identificatore che il futuro Paddle.js userà per aprire il checkout: da solo
-non sblocca nulla, perché la concessione avviene solo dalla notifica verificata
-descritta qui sotto.
+volte). `environment` è quello configurato, e `clientToken` è il token
+pubblicabile di quell'ambiente — lo stesso che il server ha validato contro
+`PADDLE_ENVIRONMENT`, `test_` in sandbox e `live_` in live. È l'unico valore
+Paddle che raggiunge il browser, non ha privilegi sull'account e serve solo ad
+aprire la transazione indicata da `transactionId`: da solo non sblocca nulla,
+perché la concessione avviene solo dalla notifica verificata descritta qui sotto.
+Se il token client non è configurato, la route risponde `checkout_not_configured`
+come per una configurazione assente: nessuna transazione viene creata, perché
+sarebbe un oggetto pagabile che nessuna pagina potrebbe completare. Il price ID
+non compare nella risposta e non è mai inviato al browser.
 
 | Codice                    | HTTP | Significato                                                                          |
 | ------------------------- | ---- | ------------------------------------------------------------------------------------ |

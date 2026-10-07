@@ -12,6 +12,10 @@
       "types": "./dist/auth-api-v1.d.ts",
       "import": "./dist/auth-api-v1.js"
     },
+    "./checkout-v1": {
+      "types": "./dist/checkout-v1.d.ts",
+      "import": "./dist/checkout-v1.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

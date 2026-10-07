@@ -34,6 +34,9 @@ const authDialog = read("../lib/scan-ui/auth-dialog.tsx");
 const preCheckout = read("../lib/scan-ui/pre-checkout.tsx");
 const scanPreview = read("../lib/scan-ui/scan-preview.tsx");
 const checkoutCapability = read("../lib/scan-ui/checkout-capability.ts");
+const checkoutClient = read("../lib/scan-ui/checkout-client.ts");
+const checkoutOverlay = read("../lib/scan-ui/checkout-overlay.ts");
+const checkoutV1 = read("../../../../packages/shared/src/checkout-v1.ts");
 const scanRoute = read("scans/[scanId]/page.tsx");
 const checkout = read("../../../../packages/shared/src/checkout.ts");
 const commercial = read("../../../../packages/shared/src/commercial.ts");
@@ -325,18 +328,82 @@ describe("the unlock funnel", () => {
     // shared contract carries no host, no credential and no environment pairing, so nothing it
     // exports can point a client at a payment endpoint.
     expect(checkout).toContain("CHECKOUT_PROVIDER_REGISTRY");
-    expect(checkout).toContain('status: "unavailable"');
     expect(checkout).toContain("none: false");
     expect(checkout).toContain("paddle: true");
+    // The four states a deployment can be in, and the two halves they are resolved from: a payment
+    // needs the server half that creates a transaction and the browser half that opens its
+    // checkout, and only both of them light up the control.
+    for (const status of ["disabled", "server_only", "browser_only", "available"])
+      expect(checkout).toContain(`"${status}"`);
+    expect(checkout).toContain("halves.server && halves.browser");
+    expect(checkout).toContain('capability.status === "available"');
     expect(checkout).not.toMatch(/https?:\/\//i);
     expect(checkout).not.toMatch(/paddle\.com|api\.paddle|sandbox-api/i);
     expect(checkout).not.toMatch(/\bapiKey\b|\bwebhookSecret\b|\bpriceId\b|\bBearer\b/);
-    // The control is inert until a capability says otherwise, and it starts nothing on its own.
+    // The control is inert until a capability says otherwise, and it starts nothing on its own:
+    // the capability decides whether there is anything to continue to, and the payment's own phase
+    // decides whether the control is live at this instant. Both are derived, neither is a state a
+    // component could set, and the screen reaches no network of its own.
     expect(preCheckout).toContain('"Pagamento non ancora disponibile"');
-    expect(preCheckout).toContain("disabled={!payable}");
+    expect(preCheckout).toContain('"Continua al pagamento"');
+    expect(preCheckout).toContain("disabled={!live}");
+    expect(preCheckout).toContain("const payable = enabled && onContinue !== undefined");
     expect(preCheckout).not.toMatch(/window\.open|location\.href|fetch\(/);
-    for (const source of [preCheckout, scanPage, unlockPanel, authDialog])
+    // One module may name the provider, and it is the seam that loads it and nothing else: the
+    // page, the paywall, the dialog and the funnel speak of a checkout, which is all any of them
+    // needs to know about it.
+    expect(checkoutOverlay).toContain('import("@paddle/paddle-js")');
+    for (const source of [preCheckout, scanPage, unlockPanel, authDialog, checkoutClient])
       expect(source).not.toMatch(/paddle|stripe|paypal/i);
+  });
+
+  it("sends the empty body the checkout contract requires, and no purchase detail at all", () => {
+    // Every input of a purchase is server-side, so the request carries nothing: no price, no
+    // currency, no product code, no address, no account and no custom data — and the contract
+    // refuses a body with any field rather than ignoring one.
+    expect(checkoutClient).toContain('body: "{}"');
+    expect(checkoutClient).toContain("checkoutResponseV1Schema.safeParse");
+    expect(checkoutClient).not.toContain("priceId");
+    expect(checkoutClient).not.toMatch(/customData|custom_data|accountId|email/i);
+    // The answer is parsed with the contract's own closed schema before anything downstream sees
+    // it: a 200 that does not parse is unavailability, never a transaction identifier.
+    expect(checkoutV1).toContain("z.strictObject");
+    expect(checkoutV1).toContain("checkoutReadyV1Schema");
+    expect(checkoutV1).toContain("checkoutAlreadyUnlockedV1Schema");
+  });
+
+  it("treats every event from the checkout as information the interface may act on, not as a grant", () => {
+    // The overlay is opened with the transaction the server created and with nothing else: no
+    // items, no price, no customer, no custom data, and no success URL that could imply this page
+    // can acknowledge a payment.
+    expect(checkoutOverlay).toContain('displayMode: "overlay"');
+    expect(checkoutOverlay).toContain('variant: "one-page"');
+    expect(checkoutOverlay).toContain('const CHECKOUT_LOCALE = "it"');
+    expect(checkoutOverlay).toContain("locale: CHECKOUT_LOCALE");
+    expect(checkoutOverlay).toContain('environment: options.environment === "sandbox"');
+    // The open call carries the transaction and the display settings, and no key of a purchase this
+    // page could describe on its own.
+    expect(checkoutOverlay).toMatch(
+      /instance\.Checkout\.open\(\{ transactionId, settings: CHECKOUT_SETTINGS \}\)/,
+    );
+    expect(checkoutOverlay).not.toMatch(/successUrl:|items:|customData:|customerId:|customer:/);
+    // The library is not imported at module scope: it is loaded by a dynamic import evaluated
+    // inside a function, so nothing about it is fetched while the page is open, during a scan or
+    // while the preview is read.
+    expect(checkoutOverlay).toMatch(/return \(\) => import\("@paddle\/paddle-js"\)/);
+    // What the page does with those events: it asks its own server and nothing else. The wait is
+    // the existing bounded poller over the existing projection — no new endpoint, no second scan,
+    // no provider call — and the entitlement it ends on is one the server verified for itself.
+    expect(scanPage).toContain("ENTITLEMENT_POLL_SCHEDULE");
+    expect(scanPage).toContain("readScanStatus");
+    expect(scanPage).toContain('type: "payment_received"');
+    expect(scanPage).toContain('type: "entitlement_active"');
+    expect(scanPage).toContain('dispatch({ type: "entitlement_pending" })');
+    // A browser event never unlocks anything: the only transition to the report is the one the
+    // server's own answer causes, and the report itself is read from the gated route.
+    expect(scanPage).toMatch(
+      /setReport\(read\.resource\);\s*\n\s*dispatch\(\{ type: "entitlement_active" \}\)/,
+    );
   });
 
   it("never stores the address, the code or the session in the browser", () => {

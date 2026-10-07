@@ -7,8 +7,9 @@ const handlers = createCheckoutHandlers(createCheckoutGate(), { sink: consoleChe
 
 /**
  * Starts one purchase of this scan's complete report. The body is the empty object and the answer
- * carries the transaction identifier the browser will need in a later increment — never a price, a
- * credential, a custom data value or the provider's own answer. Nothing here grants access: the
+ * carries exactly what the browser needs to open the checkout — the transaction identifier, the
+ * environment and the publishable client token Paddle.js is initialized with — and never a price,
+ * a secret, a custom data value or the provider's own answer. Nothing here grants access: the
  * entitlement exists only after a signed notification has been verified against a stored attempt.
  */
 export async function POST(request: Request, context: { params: Promise<{ scanId: string }> }) {

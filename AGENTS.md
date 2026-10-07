@@ -363,9 +363,9 @@ non è selezionabile dall'ambiente. Dettagli e runbook in
 Un solo prodotto iniziale, definito in `shared/commercial.ts` con codice stabile
 `full_report_single_v1`: acquisto una tantum, ambito `single_report`, EUR, `890`
 unità minori, presentazione `€8,90` IVA inclusa ove applicabile; niente
-abbonamento, crediti o rinnovo automatico. Il prezzo è descrittivo: nessun
-checkout, nessun fornitore di pagamento integrato, e prezzo, valuta e codice
-prodotto non sono mai letti dal client. `shared/report-preview.ts` definisce la
+abbonamento, crediti o rinnovo automatico. Il prezzo resta descrittivo per il
+client: prezzo, valuta e codice prodotto non sono mai letti dal browser, che
+riceve solo il transaction ID della transazione che il server ha già creato. `shared/report-preview.ts` definisce la
 preview gratuita: proiezione chiusa e canonica di una scansione terminale (host
 redatto, conteggi, copertura, messaggio canonico, limitazioni, disclaimer, flag
 commerciale) e unico payload terminale che la route di stato può restituire;
@@ -398,10 +398,17 @@ idempotente. L'accesso non conserva nulla nel browser — indirizzo e codice viv
 nei campi del form e nello stato del componente — e ogni rifiuto mostrato è una frase
 italiana di un set chiuso, senza fornitore, host, codice di stato o stack. La
 disponibilità del pagamento è una capability risolta sul server
-(`resolveCheckoutCapability`, registro chiuso con il solo `none`) e passata alla
-pagina come proprietà: senza fornitore il pulsante è inattivo e dice `Pagamento
-non ancora disponibile`. Non si simula un pagamento, non si crea un entitlement,
-non si inventa un URL. Paddle è l'incremento successivo; la preview gratuita dura
+(`resolveCheckoutCapability`, registro chiuso `none` | `paddle`) e passata alla
+pagina come proprietà: senza fornitore, o con un fornitore configurato a metà, il
+pulsante è inattivo e dice `Pagamento non ancora disponibile`. Non si simula un
+pagamento, non si crea un entitlement, non si inventa un URL. Con il fornitore
+completo — backend Paddle e token client — il pulsante apre il checkout Paddle in
+overlay sopra la pagina, dopo aver chiesto al server la transazione: la libreria
+del fornitore è caricata solo dopo quel click, il browser non riceve prezzo né
+chiavi, e l'esito `checkout.completed` non sblocca nulla. Il report completo
+compare soltanto quando la proiezione commerciale risponde che l'entitlement è
+attivo, cioè dopo la notifica firmata; se tarda, la pagina offre `Aggiorna stato`
+invece di chiedere di pagare di nuovo. La preview gratuita dura
 7 giorni dalla conclusione ma il report completo non è compreso in quei giorni.
 L'unica email che il processo può inviare è il codice di accesso, e solo con
 `AUTH_EMAIL_PROVIDER=resend` e credenziali configurate: qui non esiste alcun

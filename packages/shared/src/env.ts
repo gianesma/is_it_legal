@@ -5,6 +5,7 @@ import { countryCodeSchema } from "./domain.js";
 import { DEFAULT_SCAN_USER_AGENT } from "./identity.js";
 import {
   isPaddleApiKeyForEnvironment,
+  isPaddleClientTokenForEnvironment,
   paddleEnvironmentSchema,
   paddlePriceIdSchema,
   PADDLE_API_BASE_URLS,
@@ -53,6 +54,21 @@ const web = base
     PADDLE_PRICE_ID_FULL_REPORT: z.string().optional(),
     /** Signing secret of the notification destination that delivers this endpoint's webhooks. */
     PADDLE_WEBHOOK_SECRET: z.string().optional(),
+    /**
+     * The publishable token Paddle.js is initialized with, and the only Paddle value this
+     * deployment may ever hand to a browser. It is not a secret — the provider asks for it to be
+     * embedded in the page — but it is not a plugin either: it is read by the checkout route alone,
+     * travels only inside the answer to an authenticated request that already owns the scan, and
+     * never appears in a log, in a page prop or in a bundle.
+     *
+     * It is optional on purpose. A deployment that declares `paddle` with a complete server half
+     * but no client token is not broken: it is a deployment whose browser half is not configured,
+     * which the capability reports (`server_only`) and which the interface answers with an inert
+     * control instead of a checkout nobody could complete. A token that *is* present, however, is
+     * validated: a value belonging to the other environment is refused at start-up, before any
+     * socket, exactly like the API key.
+     */
+    PADDLE_CLIENT_TOKEN: z.string().optional(),
   })
   .superRefine((value, context) => {
     if (value.NODE_ENV === "production" && value.SCAN_API_ENABLED && !value.SCAN_RATE_LIMIT_ENABLED)
@@ -102,6 +118,19 @@ const web = base
         code: "custom",
         path: ["PADDLE_WEBHOOK_SECRET"],
         message: "Required by SCAN_CHECKOUT_PROVIDER=paddle",
+      });
+    // The browser half. An absent token is a deployment that declares a provider but cannot take a
+    // payment from a page, which the capability reports as such; a *present* token of the other
+    // environment is a mistake that would open a checkout nobody can pay, and it is refused here.
+    if (
+      value.PADDLE_CLIENT_TOKEN !== undefined &&
+      value.PADDLE_CLIENT_TOKEN.length > 0 &&
+      !isPaddleClientTokenForEnvironment(value.PADDLE_CLIENT_TOKEN, value.PADDLE_ENVIRONMENT)
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["PADDLE_CLIENT_TOKEN"],
+        message: `Not a valid ${value.PADDLE_ENVIRONMENT} client-side token`,
       });
   });
 const databaseUrl = z.preprocess(
@@ -477,6 +506,12 @@ export function parseWebEnv(input: unknown) {
  * The returned object holds a live credential, so it is only ever passed to the server-side
  * adapter inside this process: it is never serialized into a response, a capability, a log line or
  * a client component's props.
+ *
+ * `clientToken` is the one publishable member of the object and the one exception to the sentence
+ * above, and even it is not published by being here: it is `null` when the browser half is not
+ * configured, and the checkout route decides — on a request that already authenticated and that
+ * already owns the scan — to include it in the answer that lets a page open the checkout. Nothing
+ * else in this object may ever cross that boundary.
  */
 export interface PaddleCheckoutConfig {
   readonly provider: "paddle";
@@ -484,6 +519,7 @@ export interface PaddleCheckoutConfig {
   readonly apiKey: string;
   readonly priceId: string;
   readonly webhookSecret: string;
+  readonly clientToken: string | null;
   readonly baseUrl: string;
 }
 
@@ -495,18 +531,21 @@ function plainValue(input: unknown, key: string): string | undefined {
 }
 
 /**
- * Whether these raw values are a complete, coherent Paddle configuration. It is the same rule the
- * web schema applies — the credential must belong to the declared environment, the price must be a
- * Paddle price identifier and the secret must be printable — expressed as a total predicate over
- * exactly the five variables it reads.
+ * Whether these raw values are a complete, coherent *server* half of a Paddle configuration: the
+ * credential must belong to the declared environment, the price must be a Paddle price identifier
+ * and the secret must be printable. It is the same rule the web schema applies, expressed as a
+ * total predicate over exactly the five variables it reads.
  *
  * It exists because the interface has to answer "can this deployment take a payment today?" while
  * rendering a page, and a page must not fail, or lose its capability, because a variable belonging
  * to another subsystem is missing: this reads no other variable and never throws. Anything
  * incomplete, malformed, unknown or unreadable is simply `false`, so a deployment that declares a
  * provider it cannot actually reach shows a disabled control instead of a broken one.
+ *
+ * It deliberately does not read the client token: the server half and the browser half are two
+ * separate facts, reported separately, so an operator can see which of the two is missing.
  */
-export function isPaddleCheckoutConfigured(input: unknown): boolean {
+export function isPaddleServerConfigured(input: unknown): boolean {
   if (plainValue(input, "SCAN_CHECKOUT_PROVIDER") !== "paddle") return false;
   const environment = paddleEnvironmentSchema.safeParse(plainValue(input, "PADDLE_ENVIRONMENT"));
   if (!environment.success) return false;
@@ -516,6 +555,24 @@ export function isPaddleCheckoutConfigured(input: unknown): boolean {
     return false;
   const webhookSecret = plainValue(input, "PADDLE_WEBHOOK_SECRET");
   return webhookSecret !== undefined && isProviderCredential(webhookSecret);
+}
+
+/**
+ * Whether these raw values configure the *browser* half: a publishable client token that belongs to
+ * the declared environment. Same shape as the predicate above — total, reads nothing else, never
+ * throws — and the same reason to exist: the page has to know whether Paddle.js could be
+ * initialized at all, without a missing token failing a render.
+ *
+ * A deployment that takes no payment has no browser half either: with no provider declared, a
+ * leftover token is not read and does not configure anything.
+ */
+export function isPaddleBrowserConfigured(input: unknown): boolean {
+  if (plainValue(input, "SCAN_CHECKOUT_PROVIDER") !== "paddle") return false;
+  const environment = paddleEnvironmentSchema.safeParse(plainValue(input, "PADDLE_ENVIRONMENT"));
+  if (!environment.success) return false;
+  const token = plainValue(input, "PADDLE_CLIENT_TOKEN");
+  if (token === undefined || token.length === 0) return false;
+  return isPaddleClientTokenForEnvironment(token, environment.data);
 }
 
 export function parseCheckoutEnv(input: unknown): PaddleCheckoutConfig | null {
@@ -531,12 +588,21 @@ export function parseCheckoutEnv(input: unknown): PaddleCheckoutConfig | null {
     !isPaddleApiKeyForEnvironment(PADDLE_API_KEY, web.PADDLE_ENVIRONMENT)
   )
     throw new Error("Invalid environment fields: SCAN_CHECKOUT_PROVIDER");
+  const token = web.PADDLE_CLIENT_TOKEN;
   return Object.freeze({
     provider: "paddle",
     environment: web.PADDLE_ENVIRONMENT,
     apiKey: PADDLE_API_KEY,
     priceId: PADDLE_PRICE_ID_FULL_REPORT,
     webhookSecret: PADDLE_WEBHOOK_SECRET,
+    // Absent or empty is the browser half not configured, not an invalid configuration: the
+    // refinement above refuses a token that is present and wrong, and only that.
+    clientToken:
+      token === undefined || token.length === 0
+        ? null
+        : isPaddleClientTokenForEnvironment(token, web.PADDLE_ENVIRONMENT)
+          ? token
+          : null,
     baseUrl: PADDLE_API_BASE_URLS[web.PADDLE_ENVIRONMENT],
   });
 }

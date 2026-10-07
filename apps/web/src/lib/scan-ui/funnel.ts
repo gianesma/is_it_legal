@@ -1,4 +1,4 @@
-import { NO_CHECKOUT_CAPABILITY } from "@site-compliance/shared";
+import { NO_CHECKOUT_CAPABILITY, isCheckoutAvailable } from "@site-compliance/shared";
 import type { CheckoutCapability } from "@site-compliance/shared";
 
 /**
@@ -79,11 +79,53 @@ export const FUNNEL_NOTICES = Object.freeze({
   report_not_ready: "Il report completo non è ancora disponibile per questa scansione.",
   checkout_unavailable:
     "Il servizio di pagamento non è disponibile in questo momento. Riprova più tardi.",
+  /**
+   * The attempt that already exists is still being prepared. It is deliberately not a failure and
+   * deliberately not a retry: pressing again while the first request is in flight is what produces
+   * this answer, and the safest thing to do with it is wait rather than start a second one.
+   */
+  checkout_pending:
+    "Un pagamento per questa scansione è già in preparazione. Attendi qualche istante e riprova.",
+  /** A payment that did not go through. Nothing was unlocked, and the report stays where it is. */
+  checkout_failed: "Il pagamento non è stato completato. Puoi riprovare quando vuoi.",
   temporary_error: "Si è verificato un errore temporaneo. Riprova fra qualche minuto.",
   invalid_code: "Il codice non è valido o è scaduto. Controlla le cifre e riprova.",
 } as const);
 
 export type FunnelNotice = keyof typeof FUNNEL_NOTICES;
+
+/**
+ * The payment, as one explicit machine of its own, nested in the funnel's `checkout` step.
+ *
+ * It exists for the same reason the funnel does. A purchase that goes through the browser has
+ * seven things to keep apart — a request that has not been sent, one that is in flight, a script
+ * that is being loaded, an overlay that is open, an entitlement that is being awaited, a wait that
+ * has gone on too long, and a refusal — and every pair of them used to be a pair of booleans that
+ * could disagree. Here they are one closed union: the interface branches on the phase, and a
+ * repeated or out-of-order event is a no-op rather than a second request.
+ *
+ * `unlocked` is the eighth state and it is not stored here: it is the funnel's own terminal step,
+ * because the complete report is one fact and holding it twice would let the two copies disagree.
+ * `checkoutPhase` below is the whole set, in one value, for a component that wants to branch on it.
+ */
+export type PaymentPhase =
+  /** Nothing has been asked for: the control is ready, or disabled by the deployment's capability. */
+  | { readonly kind: "pre_checkout" }
+  /** The request that creates (or reuses) the transaction is in flight. */
+  | { readonly kind: "creating_transaction" }
+  /** The transaction exists and the checkout library is being loaded to open it. */
+  | { readonly kind: "loading_checkout" }
+  /** The provider's overlay is on screen and the buyer is paying in it. */
+  | { readonly kind: "checkout_open" }
+  /** The provider reported a completed payment: the server has been asked, and is being asked. */
+  | { readonly kind: "waiting_for_entitlement" }
+  /** The wait above ended without an entitlement: the visitor may ask again, and is told so. */
+  | { readonly kind: "unlock_delayed" }
+  /** A load, a payment or an answer that failed, with the sentence that goes with it. */
+  | { readonly kind: "checkout_error"; readonly notice: FunnelNotice };
+
+/** Every state the payment can be observed in, including the one the funnel's step owns. */
+export type CheckoutPhase = PaymentPhase | { readonly kind: "unlocked" };
 
 export interface FunnelState {
   readonly step: FunnelStep;
@@ -93,6 +135,8 @@ export interface FunnelState {
   readonly notice: FunnelNotice | null;
   /** Resolved by the server and passed in; this module never decides whether a payment is possible. */
   readonly checkout: CheckoutCapability;
+  /** Where the payment stands. Meaningful on the `checkout` step, and only there. */
+  readonly payment: PaymentPhase;
 }
 
 export type FunnelEvent =
@@ -121,7 +165,27 @@ export type FunnelEvent =
   /** The claim was refused for any other reason, or the request failed. */
   | { readonly type: "claim_failed"; readonly notice: FunnelNotice }
   | { readonly type: "notice"; readonly notice: FunnelNotice }
-  | { readonly type: "dismiss_notice" };
+  | { readonly type: "dismiss_notice" }
+  /** The visitor pressed the payment control: the one event that opens a purchase. */
+  | { readonly type: "checkout_started" }
+  /** The server answered with a transaction, or reused the one that already existed. */
+  | { readonly type: "transaction_ready" }
+  /** The checkout library was loaded and the overlay is on screen. */
+  | { readonly type: "checkout_opened" }
+  /** The server said this report is unlocked already: the answer is a read, not a wait. */
+  | { readonly type: "checkout_already_unlocked" }
+  /** The purchase could not be started or completed, with the sentence to show. */
+  | { readonly type: "checkout_refused"; readonly notice: FunnelNotice }
+  /** The buyer closed the provider's window without completing: back to the control, no error. */
+  | { readonly type: "checkout_closed" }
+  /** The provider reported a completed payment. A hint for the interface, never a grant. */
+  | { readonly type: "payment_received" }
+  /** The wait for the server's own grant ended without one: the delayed case, with its control. */
+  | { readonly type: "entitlement_pending" }
+  /** The report is unlocked for this account, as the server's own answer states. */
+  | { readonly type: "entitlement_active" }
+  /** The visitor asked the server again after a delayed unlock. */
+  | { readonly type: "checkout_refresh" };
 
 /**
  * Cooldown used only when the server does not state one. The shipped default of
@@ -142,7 +206,28 @@ export function initialFunnelState(
     dialog: { kind: "closed" },
     notice: null,
     checkout,
+    payment: { kind: "pre_checkout" },
   };
+}
+
+/**
+ * The payment phase as one value, including the state the funnel's own step owns. A component that
+ * renders the pre-checkout branches on this and nothing else: there is no second flag to keep in
+ * step with it, and `unlocked` cannot be true here while the report is still missing.
+ */
+export function checkoutPhase(state: FunnelState): CheckoutPhase {
+  return state.step === "unlocked" ? { kind: "unlocked" } : state.payment;
+}
+
+/** Whether a payment is currently running, or has just run and is being waited on. */
+function paymentInFlight(phase: PaymentPhase): boolean {
+  return (
+    phase.kind === "creating_transaction" ||
+    phase.kind === "loading_checkout" ||
+    phase.kind === "checkout_open" ||
+    phase.kind === "waiting_for_entitlement" ||
+    phase.kind === "unlock_delayed"
+  );
 }
 
 function clampCooldown(seconds: number): number {
@@ -282,6 +367,10 @@ export function funnelReducer(state: FunnelState, event: FunnelEvent): FunnelSta
         step: event.access,
         session: { kind: "authenticated" },
         dialog: { kind: "closed" },
+        // The claim settles the ownership, and with it the whole payment: whatever the checkout was
+        // doing, the report is now either loaded or known to be locked, and no phase from before
+        // the claim may be resumed on top of that answer.
+        payment: { kind: "pre_checkout" },
         notice: null,
       };
     }
@@ -309,6 +398,89 @@ export function funnelReducer(state: FunnelState, event: FunnelEvent): FunnelSta
         dialog: { kind: "closed" },
         notice: event.notice,
       };
+
+    /* ------------------------------------------------------------------ The payment */
+
+    case "checkout_started": {
+      // The one entry into a purchase, and it is accepted from exactly two phases: the ready
+      // control and the one an error left behind. Every later event of the flow is accepted from
+      // exactly one phase as well, so a repeated press, a re-render or a stale callback cannot
+      // start a second request — and the deployment's own capability is checked here too, because
+      // nothing in this machine may create a transaction a page could not open.
+      if (state.step !== "checkout") return state;
+      if (state.payment.kind !== "pre_checkout" && state.payment.kind !== "checkout_error")
+        return state;
+      if (!isCheckoutAvailable(state.checkout)) return state;
+      return { ...state, payment: { kind: "creating_transaction" }, notice: null };
+    }
+
+    case "transaction_ready":
+      if (state.payment.kind !== "creating_transaction") return state;
+      return { ...state, payment: { kind: "loading_checkout" } };
+
+    case "checkout_opened":
+      if (state.payment.kind !== "loading_checkout") return state;
+      return { ...state, payment: { kind: "checkout_open" } };
+
+    case "checkout_already_unlocked":
+      // The server found an active entitlement that was granted between the page load and this
+      // press — the late notification of an earlier payment, most likely. Nothing was created and
+      // nothing is owed: the report is read again, which is what the wait below does on its first
+      // attempt. The phase it enters is deliberately the same one, so there is one read path.
+      if (state.payment.kind !== "creating_transaction") return state;
+      return { ...state, payment: { kind: "waiting_for_entitlement" } };
+
+    case "checkout_refused": {
+      // A refusal can only land on a payment that is running. A late answer that arrives after the
+      // entitlement did — a webhook that beat the provider's own callback to this page — must not
+      // put an error in front of a report the visitor can already read.
+      if (!paymentInFlight(state.payment)) return state;
+      return { ...state, payment: { kind: "checkout_error", notice: event.notice } };
+    }
+
+    case "checkout_closed": {
+      // Closing the window is not a failure and not a purchase: the control comes back, and the
+      // attempt the server stored is reused when it is pressed again. A close that arrives while
+      // the entitlement is being awaited is the provider's own closing after a completed payment,
+      // and it must not walk the machine back to the paywall.
+      if (state.payment.kind !== "checkout_open" && state.payment.kind !== "loading_checkout")
+        return state;
+      return { ...state, payment: { kind: "pre_checkout" }, notice: null };
+    }
+
+    case "payment_received":
+      // A client event, and the only thing it is allowed to do here: start the wait. It grants
+      // nothing, changes no report and writes nothing — the entitlement exists only after the
+      // server has verified the signed notification, and this machine cannot see one.
+      if (state.payment.kind !== "checkout_open") return state;
+      return { ...state, payment: { kind: "waiting_for_entitlement" } };
+
+    case "entitlement_pending":
+      if (state.payment.kind !== "waiting_for_entitlement") return state;
+      return { ...state, payment: { kind: "unlock_delayed" } };
+
+    case "checkout_refresh":
+      // The delayed state's own control, and the only event that leaves it: one more wait, never a
+      // second payment.
+      if (state.payment.kind !== "unlock_delayed") return state;
+      return { ...state, payment: { kind: "waiting_for_entitlement" } };
+
+    case "entitlement_active": {
+      if (state.step === "unlocked") return state;
+      if (
+        state.payment.kind !== "waiting_for_entitlement" &&
+        state.payment.kind !== "unlock_delayed"
+      )
+        return state;
+      return {
+        ...state,
+        step: "unlocked",
+        session: { kind: "authenticated" },
+        dialog: { kind: "closed" },
+        payment: { kind: "pre_checkout" },
+        notice: null,
+      };
+    }
 
     case "notice":
       return { ...state, notice: event.notice };
@@ -338,9 +510,29 @@ export function unlockAction(state: FunnelState): UnlockAction {
   return { kind: "open" };
 }
 
-/** Whether the payment control may be pressed at all, and this is the server's answer alone. */
+/**
+ * Whether this deployment can take a payment at all. It is the capability and nothing else — the
+ * screen uses it for the wording of the control ("continue" versus "not available yet"), which must
+ * not flicker while a payment is running — and the phase decides separately whether the control is
+ * live. Keeping the two apart is what lets the label stay the one that was pressed.
+ */
+export function checkoutAvailable(state: FunnelState): boolean {
+  return isCheckoutAvailable(state.checkout);
+}
+
+/**
+ * Whether the payment control may be pressed at all. Two conditions, and neither is a component's
+ * to invent: the server said this deployment can take a payment (`available`, both halves), and the
+ * machine is in one of the two phases in which pressing means something — ready, or last refused.
+ * While a payment is running the control is inert by phase, so a double click cannot reach the
+ * server twice; after a refusal it is live again, because retrying is the visitor's decision.
+ */
 export function checkoutEnabled(state: FunnelState): boolean {
-  return state.step === "checkout" && state.checkout.status === "available";
+  return (
+    state.step === "checkout" &&
+    isCheckoutAvailable(state.checkout) &&
+    (state.payment.kind === "pre_checkout" || state.payment.kind === "checkout_error")
+  );
 }
 
 /** The remaining seconds of the resend cooldown, or zero when the code step is not open. */

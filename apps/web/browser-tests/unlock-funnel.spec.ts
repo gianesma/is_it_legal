@@ -2,9 +2,16 @@ import { test, expect } from "@playwright/test";
 import type { Page, Route } from "@playwright/test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { managedScanJobSchema, projectReportPreview } from "@site-compliance/shared";
-import { scanStatusV1Schema } from "@site-compliance/shared/scan-api-v1";
-import { buildPreviewResource } from "../src/lib/scan-ui/preview-fixture";
+import {
+  LOCKED_REPORT,
+  REPORT_ONLY,
+  claimPath,
+  reportPath,
+  running,
+  scanPath,
+  status,
+  terminal,
+} from "./scan-fixture";
 
 /**
  * The unlock funnel in a real browser, at the widths the interface must hold.
@@ -15,60 +22,6 @@ import { buildPreviewResource } from "../src/lib/scan-ui/preview-fixture";
  * 1440 pixels, and that printing the free projection cannot produce something that passes for the
  * complete report.
  */
-
-const terminal = buildPreviewResource();
-if (terminal.status !== "partial" && terminal.status !== "completed") throw new Error("fixture");
-const report = terminal.report!;
-
-/** The terminal projection, exactly as the server builds it: the preview, never the report. */
-function status(commercial: "locked" | "unlocked") {
-  const job = managedScanJobSchema.parse({
-    ...report.job,
-    phase: "completed",
-    catalogVersion: terminal.catalogVersion,
-    updatedAt: terminal.updatedAt,
-    attempt: 1,
-    report,
-  });
-  return scanStatusV1Schema.parse({
-    apiVersion: terminal.apiVersion,
-    id: terminal.id,
-    url: terminal.url,
-    operatorCountry: terminal.operatorCountry,
-    targetMarkets: terminal.targetMarkets,
-    catalogVersion: terminal.catalogVersion,
-    createdAt: terminal.createdAt,
-    updatedAt: terminal.updatedAt,
-    status: terminal.status,
-    phase: "completed",
-    attempt: 1,
-    preview: projectReportPreview(job, commercial),
-  });
-}
-
-const running = {
-  apiVersion: terminal.apiVersion,
-  id: terminal.id,
-  url: terminal.url,
-  operatorCountry: terminal.operatorCountry,
-  targetMarkets: terminal.targetMarkets,
-  catalogVersion: terminal.catalogVersion,
-  createdAt: terminal.createdAt,
-  updatedAt: terminal.updatedAt,
-  status: "running",
-  phase: "collecting_evidence",
-  attempt: 1,
-};
-
-/** Everything that exists only inside the stored report. */
-const REPORT_ONLY = [
-  ...report.evaluations.map((entry) => entry.ruleId),
-  ...report.evaluations.map((entry) => entry.rationale),
-];
-
-const scanPath = `/api/v1/scans/${terminal.id}`;
-const reportPath = `${scanPath}/report`;
-const claimPath = `${scanPath}/claim`;
 
 type Stub = {
   readonly status?: unknown;
@@ -103,17 +56,7 @@ async function api(page: Page, stub: Stub) {
     if (path === reportPath) {
       const answer = stub.report ?? 402;
       if (answer === 200) return json(terminal);
-      if (answer === 402)
-        return json(
-          {
-            apiVersion: "v1",
-            code: "report_locked",
-            status: 402,
-            productCode: "full_report_single_v1",
-            price: { currency: "EUR", minorUnits: 890, display: "€8,90" },
-          },
-          402,
-        );
+      if (answer === 402) return json(LOCKED_REPORT, 402);
       return route.fulfill({ status: answer, body: "" });
     }
     if (path === scanPath) return json(stub.status ?? status("locked"), 200);
@@ -228,9 +171,15 @@ test("the dialog, the claim and the pre-checkout, with nothing kept in the brows
   await expect(page.getByRole("heading", { name: "Report completo", exact: true })).toBeVisible();
   await expect(page.getByText("€8,90")).toBeVisible();
   await expect(page.getByText("Una tantum")).toBeVisible();
-  const pay = page.getByRole("button", { name: "Pagamento non ancora disponibile" });
-  await expect(pay).toBeDisabled();
-  await expect(page.getByText("Non è stato addebitato nulla")).toBeVisible();
+  // The deployment this suite runs against declares a complete sandbox provider, so the last stop
+  // before a payment is live here. Nothing below presses it: this test is about the claim, and the
+  // payment itself is `payment.spec.ts`. The inert control — a deployment with no provider — is
+  // covered where it can be built exactly, by rendering the screen with `enabled={false}`.
+  const pay = page.getByRole("button", { name: "Continua al pagamento" });
+  await expect(pay).toBeEnabled();
+  await expect(
+    page.getByText("Il pagamento si completa su una pagina esterna protetta; il report resta qui."),
+  ).toBeVisible();
   await expect(page.locator(".nb-report")).toHaveCount(0);
   expect(requests).toContain(claimPath);
   expect(requests.filter((path) => path === claimPath)).toHaveLength(1);

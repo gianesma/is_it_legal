@@ -27,6 +27,8 @@ describe("the unlock funnel is one explicit machine", () => {
       dialog: { kind: "closed" },
       notice: null,
       checkout: NO_CHECKOUT_CAPABILITY,
+      // The payment starts where everything else does: nothing asked for, nothing created.
+      payment: { kind: "pre_checkout" },
     });
   });
 
@@ -157,7 +159,12 @@ describe("the unlock funnel is one explicit machine", () => {
     expect(owned.step).toBe("checkout");
     expect(owned.dialog).toEqual({ kind: "closed" });
     expect(checkoutEnabled(owned)).toBe(false);
-    expect(checkoutEnabled({ ...owned, checkout: resolveCheckoutCapability("none") })).toBe(false);
+    expect(
+      checkoutEnabled({
+        ...owned,
+        checkout: resolveCheckoutCapability("none", { server: true, browser: true }),
+      }),
+    ).toBe(false);
 
     const unlocked = funnelReducer(owned, { type: "claim_settled", access: "unlocked" });
     expect(unlocked.step).toBe("unlocked");

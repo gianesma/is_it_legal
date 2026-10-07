@@ -13,6 +13,24 @@ export const DEFAULT_POLL_SCHEDULE: PollSchedule = Object.freeze({
 /** Total polling budget: with the default schedule this reaches about 120 seconds. */
 export const DEFAULT_POLL_BUDGET_MS = 120_000;
 
+/**
+ * The wait that follows a completed payment, and it is a different wait from the scan's.
+ *
+ * Nothing the browser saw completed anything: the only thing that unlocks a report is a signed
+ * notification the server verified and matched to a stored attempt, so all this page can do is ask
+ * its own server, every two seconds, whether that has happened yet. A flat two seconds — not a
+ * backoff — because the ordinary case is a few seconds and the person is watching; a short minute
+ * in total, because a longer spin is worse than a sentence that says the unlock is taking longer
+ * and offers a control to ask again.
+ */
+export const ENTITLEMENT_POLL_SCHEDULE: PollSchedule = Object.freeze({
+  maxAttempts: 30,
+  initialDelayMs: 2000,
+  maxDelayMs: 2000,
+});
+
+export const ENTITLEMENT_POLL_BUDGET_MS = 60_000;
+
 /** Bounded exponential backoff: 800, 1600, 3200, then capped at 5000 ms. */
 export function nextPollDelayMs(
   attempt: number,

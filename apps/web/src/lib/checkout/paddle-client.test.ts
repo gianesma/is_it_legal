@@ -26,6 +26,7 @@ const PRICE_ID = `pri_${"b".repeat(26)}`;
 const TRANSACTION_ID = `txn_${"a".repeat(26)}`;
 const INTENT_ID = "intent_opaque_id";
 const SANDBOX_KEY = `pdl_sdbx_apikey_${"a".repeat(40)}`;
+const CLIENT_TOKEN = `test_${"c".repeat(27)}`;
 
 const SANDBOX: PaddleCheckoutConfig = {
   provider: "paddle",
@@ -33,6 +34,7 @@ const SANDBOX: PaddleCheckoutConfig = {
   apiKey: SANDBOX_KEY,
   priceId: PRICE_ID,
   webhookSecret: `pdl_ntfset_${"c".repeat(30)}`,
+  clientToken: CLIENT_TOKEN,
   baseUrl: PADDLE_API_BASE_URLS.sandbox,
 };
 const LIVE: PaddleCheckoutConfig = {
